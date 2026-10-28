@@ -2277,7 +2277,6 @@ alerting:
   slack:
     bot-token: "${SLACK_BOT_TOKEN}"
     channel-id: "C0123456789"
-      
     overrides:
       - group: "production"
         channel-id: "C9876543210"
