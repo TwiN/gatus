@@ -16,7 +16,7 @@
               <component 
                 :is="link ? 'a' : 'div'" 
                 :href="link" 
-                target="_blank"
+                :target="linkTarget"
                 :class="['flex items-center gap-3', link && 'hover:opacity-80 transition-opacity']"
               >
                 <div class="w-12 h-12 flex items-center justify-center">
@@ -50,7 +50,7 @@
                   v-for="button in buttons" 
                   :key="button.name" 
                   :href="button.link" 
-                  target="_blank"
+                  :target="linkTarget"
                   class="px-3 py-2 text-sm font-medium rounded-md hover:bg-accent hover:text-accent-foreground transition-colors"
                 >
                   {{ button.name }}
@@ -80,7 +80,7 @@
               v-for="button in buttons" 
               :key="button.name" 
               :href="button.link" 
-              target="_blank"
+              :target="linkTarget"
               class="block px-3 py-2 text-sm font-medium rounded-md hover:bg-accent hover:text-accent-foreground transition-colors"
               @click="mobileMenuOpen = false"
             >
@@ -190,6 +190,10 @@ const link = computed(() => {
 
 const buttons = computed(() => {
   return window.config && window.config.buttons ? window.config.buttons : []
+})
+
+const linkTarget = computed(() => {
+  return window.config && window.config.openLinksInNewTab === 'false' ? null : '_blank'
 })
 
 const loginSubtitle = computed(() => {
