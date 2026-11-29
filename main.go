@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -19,6 +20,14 @@ const (
 	GatusConfigPathEnvVar = "GATUS_CONFIG_PATH"
 	GatusConfigFileEnvVar = "GATUS_CONFIG_FILE" // Deprecated in favor of GatusConfigPathEnvVar
 	GatusLogLevelEnvVar   = "GATUS_LOG_LEVEL"
+)
+
+var (
+	// currentConfig is the configuration that was most recently started.
+	// It changes every time the configuration file is reloaded, which is why the shutdown path must not hold
+	// on to the configuration that was loaded at startup.
+	currentConfig      *config.Config
+	currentConfigMutex sync.RWMutex
 )
 
 func main() {
@@ -40,8 +49,7 @@ func main() {
 	go func() {
 		<-signalChannel
 		logr.Info("Received termination signal, attempting to gracefully shut down")
-		stop(cfg)
-		save()
+		shutdown(stop, save)
 		done <- true
 	}()
 	<-done
@@ -49,6 +57,7 @@ func main() {
 }
 
 func start(cfg *config.Config) {
+	setCurrentConfig(cfg)
 	go controller.Handle(cfg)
 	metrics.InitializePrometheusMetrics(cfg, nil)
 	watchdog.Monitor(cfg)
@@ -60,6 +69,28 @@ func stop(cfg *config.Config) {
 	controller.Shutdown()
 	metrics.UnregisterPrometheusMetrics()
 	closeTunnels(cfg)
+}
+
+// shutdown stops the configuration that is currently running and saves the storage.
+//
+// It uses the current configuration rather than the one loaded at startup, because the configuration may have been
+// reloaded since then, in which case stopping the startup configuration would leave the resources tied to the
+// running configuration (e.g. SSH tunnels) open.
+func shutdown(stopFn func(*config.Config), saveFn func()) {
+	stopFn(getCurrentConfig())
+	saveFn()
+}
+
+func setCurrentConfig(cfg *config.Config) {
+	currentConfigMutex.Lock()
+	defer currentConfigMutex.Unlock()
+	currentConfig = cfg
+}
+
+func getCurrentConfig() *config.Config {
+	currentConfigMutex.RLock()
+	defer currentConfigMutex.RUnlock()
+	return currentConfig
 }
 
 func save() {
