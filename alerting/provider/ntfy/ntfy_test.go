@@ -57,14 +57,14 @@ func TestAlertProvider_Validate(t *testing.T) {
 			provider: AlertProvider{DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example"}},
 			expected: true,
 		},
-        {
+		{
 			name:     "invalid-resolved-priority-too-high",
 			provider: AlertProvider{DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 3, ResolvedPriority: 6}},
 			expected: false,
 		},
 		{
 			name:     "invalid-resolved-priority-too-low",
-            provider: AlertProvider{DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 3, ResolvedPriority: -1}},
+			provider: AlertProvider{DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 3, ResolvedPriority: -1}},
 			expected: false,
 		},
 		{
@@ -79,7 +79,7 @@ func TestAlertProvider_Validate(t *testing.T) {
 		},
 		{
 			name:     "invalid-override-resolved-priority",
-            provider: AlertProvider{DefaultConfig: Config{Topic: "example"}, Overrides: []Override{{Group: "g", Config: Config{Priority: 3, ResolvedPriority: 8}}}},
+			provider: AlertProvider{DefaultConfig: Config{Topic: "example"}, Overrides: []Override{{Group: "g", Config: Config{Priority: 3, ResolvedPriority: 8}}}},
 			expected: false,
 		},
 		{
@@ -130,7 +130,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 		},
 		{
 			Name:         "resolved",
-            Provider:     AlertProvider{DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 2}},
+			Provider:     AlertProvider{DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 2}},
 			Alert:        alert.Alert{Description: &secondDescription, SuccessThreshold: 5, FailureThreshold: 3},
 			Resolved:     true,
 			ExpectedBody: `{"topic":"example","title":"Gatus: endpoint-name","message":"An alert has been resolved after passing successfully 5 time(s) in a row with the following description: description-2\n🟢 [CONNECTED] == true\n🟢 [STATUS] == 200","tags":["white_check_mark"],"priority":2}`,
@@ -407,22 +407,22 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 		{
 			Name: "provider-resolved-priority-different-to-priority",
 			Provider: AlertProvider{
-                DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 1},
+				DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 1},
 				Overrides:     nil,
 			},
 			InputGroup:     "",
 			InputAlert:     alert.Alert{},
-            ExpectedOutput: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 1},
+			ExpectedOutput: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 1},
 		},
 		{
 			Name: "provider-resolved-priority-unset-default-priority",
 			Provider: AlertProvider{
-                DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5},
+				DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5},
 				Overrides:     nil,
 			},
 			InputGroup:     "",
 			InputAlert:     alert.Alert{},
-            ExpectedOutput: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 3},
+			ExpectedOutput: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 3},
 		},
 	}
 	for _, scenario := range scenarios {
