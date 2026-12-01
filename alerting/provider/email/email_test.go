@@ -120,7 +120,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 				Errors: []string{"connection refused", "certificate has expired"},
 			},
 			ExpectedSubject: "endpoint-name: Alert triggered",
-			ExpectedBody:    "An alert for endpoint-name has been triggered due to having failed 3 time(s) in a row\n\nAlert description: description-1\n\nCondition results:\n❌ [CONNECTED] == true\n❌ [STATUS] == 200\n\nErrors:\nconnection refused\ncertificate has expired",
+			ExpectedBody:    "An alert for endpoint-name has been triggered due to having failed 3 time(s) in a row\n\nAlert description: description-1\n\nCondition results:\n❌ [CONNECTED] == true\n❌ [STATUS] == 200\n\n\nErrors:\nconnection refused\ncertificate has expired\n",
 		},
 		{
 			Name:            "errors-only",
@@ -129,7 +129,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 			Endpoint:        endpoint.Endpoint{Name: "Disk", Group: "server"},
 			Result:          endpoint.Result{Errors: []string{"disk usage exceeds 90%"}},
 			ExpectedSubject: "server/Disk: Alert triggered",
-			ExpectedBody:    "An alert for server/Disk has been triggered due to having failed 3 time(s) in a row\n\nErrors:\ndisk usage exceeds 90%",
+			ExpectedBody:    "An alert for server/Disk has been triggered due to having failed 3 time(s) in a row\n\nErrors:\ndisk usage exceeds 90%\n",
 		},
 		{
 			Name:     "triggered-with-single-extra-label",
