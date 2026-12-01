@@ -33,7 +33,7 @@ type Config struct {
 	Topic            string `yaml:"topic"`
 	URL              string `yaml:"url,omitempty"`              // Defaults to DefaultURL
 	Priority         int    `yaml:"priority,omitempty"`         // Defaults to DefaultPriority
-    ResolvedPriority int    `yaml:"resolved-priority,omitempty"`// Defaults to DefaultPriority
+    ResolvedPriority int    `yaml:"resolved-priority,omitempty"`// Defaults to Priority
 	Token            string `yaml:"token,omitempty"`            // Defaults to ""
 	Email            string `yaml:"email,omitempty"`            // Defaults to ""
 	Click            string `yaml:"click,omitempty"`            // Defaults to ""
@@ -49,7 +49,7 @@ func (cfg *Config) Validate() error {
 		cfg.Priority = DefaultPriority
 	}
     if cfg.ResolvedPriority == 0 {
-        cfg.ResolvedPriority = DefaultPriority
+        cfg.ResolvedPriority = cfg.Priority 
     }
 	if len(cfg.Token) > 0 && !strings.HasPrefix(cfg.Token, TokenPrefix) {
 		return ErrInvalidToken
@@ -125,6 +125,9 @@ func (provider *AlertProvider) Validate() error {
 				return ErrDuplicateGroupOverride
 			}
 			if override.Priority < 0 || override.Priority >= 6 {
+				return ErrDuplicateGroupOverride
+			}
+			if override.ResolvedPriority < 0 || override.ResolvedPriority >= 6 {
 				return ErrDuplicateGroupOverride
 			}
 			registeredGroups[override.Group] = true
