@@ -1842,21 +1842,22 @@ The JSON payload sent to the n8n webhook will include:
 
 
 #### Configuring Ntfy alerts
-| Parameter                            | Description                                                                                                                                  | Default           |
-|:-------------------------------------|:---------------------------------------------------------------------------------------------------------------------------------------------|:------------------|
-| `alerting.ntfy`                      | Configuration for alerts of type `ntfy`                                                                                                      | `{}`              |
-| `alerting.ntfy.topic`                | Topic at which the alert will be sent                                                                                                        | Required `""`     |
-| `alerting.ntfy.url`                  | The URL of the target server                                                                                                                 | `https://ntfy.sh` |
-| `alerting.ntfy.token`                | [Access token](https://docs.ntfy.sh/publish/#access-tokens) for restricted topics                                                            | `""`              |
-| `alerting.ntfy.email`                | E-mail address for additional e-mail notifications                                                                                           | `""`              |
-| `alerting.ntfy.click`                | Website opened when notification is clicked                                                                                                  | `""`              |
-| `alerting.ntfy.priority`             | The priority of the alert                                                                                                                    | `3`               |
-| `alerting.ntfy.disable-firebase`     | Whether message push delivery via firebase should be disabled. [ntfy.sh defaults to enabled](https://docs.ntfy.sh/publish/#disable-firebase) | `false`           |
-| `alerting.ntfy.disable-cache`        | Whether server side message caching should be disabled. [ntfy.sh defaults to enabled](https://docs.ntfy.sh/publish/#message-caching)         | `false`           |
-| `alerting.ntfy.default-alert`        | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)                                                   | N/A               |
-| `alerting.ntfy.overrides`            | List of overrides that may be prioritized over the default configuration                                                                     | `[]`              |
-| `alerting.ntfy.overrides[].group`    | Endpoint group for which the configuration will be overridden by this configuration                                                          | `""`              |
-| `alerting.ntfy.overrides[].*`        | See `alerting.ntfy.*` parameters                                                                                                             | `{}`              |
+| Parameter                         | Description                                                                                                                                        | Default                             |
+|-----------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------|-------------------------------------|
+| `alerting.ntfy`                   | Configuration for alerts of type `ntfy`                                                                                                            | `{}`                                |
+| `alerting.ntfy.topic`             | Topic at which the alert will be sent                                                                                                              | Required `""`                       |
+| `alerting.ntfy.url`               | The URL of the target server                                                                                                                       | `https://ntfy.sh`                   |
+| `alerting.ntfy.token`             | [Access token](https://docs.ntfy.sh/publish/#access-tokens) for restricted topics                                                                  | `""`                                |
+| `alerting.ntfy.email`             | E-mail address for additional e-mail notifications                                                                                                 | `""`                                |
+| `alerting.ntfy.click`             | Website opened when notification is clicked                                                                                                        | `""`                                |
+| `alerting.ntfy.priority`          | The priority of the alert                                                                                                                          | `3`                                 |
+| `alerting.ntfy.resolved-priority` | The priority of the alert when resolved                                                                                                            | uses `alerting.ntfy.priority` value |
+| `alerting.ntfy.disable-firebase`  | Whether message push delivery via firebase should be disabled. [ntfy.sh defaults to enabled](https://docs.ntfy.sh/publish/#disable-firebase) | `false`                             |
+| `alerting.ntfy.disable-cache`     | Whether server side message caching should be disabled. [ntfy.sh defaults to enabled](https://docs.ntfy.sh/publish/#message-caching)  | `false`                             |
+| `alerting.ntfy.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)                                                         | N/A                                 |
+| `alerting.ntfy.overrides`         | List of overrides that may be prioritized over the default configuration                                                                           | `[]`                                |
+| `alerting.ntfy.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration                                                                | `""`                                |
+| `alerting.ntfy.overrides[].*`     | See `alerting.ntfy.*` parameters                                                                                                                   | `{}`                                |
 
 [ntfy](https://github.com/binwiederhier/ntfy) is an amazing project that allows you to subscribe to desktop
 and mobile notifications, making it an awesome addition to Gatus.
@@ -1867,6 +1868,7 @@ alerting:
   ntfy:
     topic: "gatus-test-topic"
     priority: 2
+    resolved-priority: 1
     token: faketoken
     default-alert:
       failure-threshold: 3
