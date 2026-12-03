@@ -69,10 +69,11 @@ func GetDomainExpiration(hostname string) (domainExpiration time.Duration, err e
 			return domainExpiration, nil
 		}
 	}
-	whoisResponse, err := rdapQuery(hostname)
-	if err != nil {
-		// fallback to WHOIS protocol
-		whoisResponse, err = whoisClient.QueryAndParse(hostname)
+	whoisResponse, err := queryDomainExpiration(hostname)
+	if err != nil && strings.Count(hostname, ".") >= 2 {
+		// Registries only know registered domains, so a subdomain such as
+		// www.example.com has no expiration date: retry with its parent domain.
+		whoisResponse, err = queryDomainExpiration(hostname[strings.Index(hostname, ".")+1:])
 	}
 	if err != nil {
 		if !retrievedCachedValue { // Add an error unless we already retrieved a cached value
@@ -87,6 +88,22 @@ func GetDomainExpiration(hostname string) (domainExpiration time.Duration, err e
 		}
 	}
 	return domainExpiration, nil
+}
+
+// queryDomainExpiration looks up the expiration date of a domain using RDAP,
+// falling back to the WHOIS protocol.
+func queryDomainExpiration(hostname string) (*whois.Response, error) {
+	whoisResponse, err := rdapQuery(hostname)
+	if err != nil {
+		whoisResponse, err = whoisClient.QueryAndParse(hostname)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if whoisResponse.ExpirationDate.IsZero() {
+		return nil, fmt.Errorf("no expiration date found for %s", hostname)
+	}
+	return whoisResponse, nil
 }
 
 // parseLocalAddressPlaceholder returns a string with the local address replaced

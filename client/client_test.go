@@ -107,6 +107,12 @@ func TestGetDomainExpiration(t *testing.T) {
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
+	// Subdomain: should use the expiration of the registered domain (#1159)
+	if domainExpiration, err := GetDomainExpiration("www.gatus.io"); err != nil {
+		t.Errorf("expected error to be nil for subdomain, but got: `%s`", err)
+	} else if domainExpiration <= 0 {
+		t.Errorf("expected domain expiration to be higher than 0 for subdomain, got %s", domainExpiration)
+	}
 	// .net domain: should succeed via RDAP or WHOIS fallback (#1570)
 	if domainExpiration, err := GetDomainExpiration("google.net"); err != nil {
 		t.Errorf("expected error to be nil for .net domain, but got: `%s`", err)
