@@ -39,3 +39,15 @@ func TestShutdown_StopsCurrentConfig(t *testing.T) {
 		t.Error("expected save to be called")
 	}
 }
+
+func TestShutdown_WithoutCurrentConfig(t *testing.T) {
+	setCurrentConfig(nil)
+	stopped, saved := false, false
+	shutdown(func(*config.Config) { stopped = true }, func() { saved = true })
+	if stopped {
+		t.Error("expected stop not to be called when there is no current configuration")
+	}
+	if !saved {
+		t.Error("expected save to be called even when there is no current configuration")
+	}
+}

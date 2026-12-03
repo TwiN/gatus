@@ -77,7 +77,11 @@ func stop(cfg *config.Config) {
 // reloaded since then, in which case stopping the startup configuration would leave the resources tied to the
 // running configuration (e.g. SSH tunnels) open.
 func shutdown(stopFn func(*config.Config), saveFn func()) {
-	stopFn(getCurrentConfig())
+	// main() starts a configuration before it listens for termination signals, so this should never be nil, but
+	// panicking in the middle of a graceful shutdown would be worse than skipping the stop.
+	if cfg := getCurrentConfig(); cfg != nil {
+		stopFn(cfg)
+	}
 	saveFn()
 }
 
