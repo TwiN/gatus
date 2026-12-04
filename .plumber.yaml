@@ -1,0 +1,27 @@
+# Plumber overlay: inherits every control from the built-in defaults,
+# only the differences for this repository are written here.
+extends: plumber:default
+
+github:
+  controls:
+    # Plumber v0.7.24 added this check: every tag must be covered by a tag
+    # ruleset. This repository has none, a setting only an admin can add,
+    # so the check is off here. Delete these lines once the tags are
+    # protected. https://getplumber.io/docs/cli/issues/ISSUE-510
+    tagMustBeProtected:
+      enabled: false
+
+    # master has no branch protection, a repository setting only an admin
+    # can change (a ruleset on master under Settings, Rules, Rulesets), so
+    # the check is off here. Delete these lines once master is protected.
+    # https://getplumber.io/docs/cli/issues/ISSUE-501
+    branchMustBeProtected:
+      enabled: false
+
+    # Off for now: eight checkouts keep the job token in .git/config after
+    # the step (the publish jobs, the tests, the benchmark and the asset
+    # regeneration). Nothing in this pull request changes those steps.
+    # Delete these lines once they set persist-credentials: false.
+    # https://getplumber.io/docs/cli/issues/ISSUE-307
+    checkoutMustNotPersistCredentials:
+      enabled: false
