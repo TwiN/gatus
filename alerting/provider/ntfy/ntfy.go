@@ -34,7 +34,7 @@ type Config struct {
 	Topic            string `yaml:"topic"`
 	URL              string `yaml:"url,omitempty"`               // Defaults to DefaultURL
 	Priority         int    `yaml:"priority,omitempty"`          // Defaults to DefaultPriority
-	ResolvedPriority int    `yaml:"resolved-priority,omitempty"`	// Defaults to Priority
+	ResolvedPriority int    `yaml:"resolved-priority,omitempty"` // Defaults to Priority
 	Token            string `yaml:"token,omitempty"`             // Defaults to ""
 	Email            string `yaml:"email,omitempty"`             // Defaults to ""
 	Click            string `yaml:"click,omitempty"`             // Defaults to ""
