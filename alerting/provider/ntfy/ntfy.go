@@ -33,7 +33,7 @@ type Config struct {
 	Topic            string `yaml:"topic"`
 	URL              string `yaml:"url,omitempty"`              // Defaults to DefaultURL
 	Priority         int    `yaml:"priority,omitempty"`         // Defaults to DefaultPriority
-    ResolvedPriority int    `yaml:"resolved-priority,omitempty"`// Defaults to Priority
+	ResolvedPriority int    `yaml:"resolved-priority,omitempty"`// Defaults to Priority
 	Token            string `yaml:"token,omitempty"`            // Defaults to ""
 	Email            string `yaml:"email,omitempty"`            // Defaults to ""
 	Click            string `yaml:"click,omitempty"`            // Defaults to ""
@@ -48,9 +48,9 @@ func (cfg *Config) Validate() error {
 	if cfg.Priority == 0 {
 		cfg.Priority = DefaultPriority
 	}
-    if cfg.ResolvedPriority == 0 {
-        cfg.ResolvedPriority = cfg.Priority 
-    }
+	if cfg.ResolvedPriority == 0 {
+		cfg.ResolvedPriority = cfg.Priority 
+	}
 	if len(cfg.Token) > 0 && !strings.HasPrefix(cfg.Token, TokenPrefix) {
 		return ErrInvalidToken
 	}
@@ -73,9 +73,9 @@ func (cfg *Config) Merge(override *Config) {
 	if override.Priority > 0 {
 		cfg.Priority = override.Priority
 	}
-    if override.ResolvedPriority > 0 {
-        cfg.ResolvedPriority = override.ResolvedPriority
-    }
+	if override.ResolvedPriority > 0 {
+		cfg.ResolvedPriority = override.ResolvedPriority
+	}
 	if len(override.Token) > 0 {
 		cfg.Token = override.Token
 	}
@@ -184,11 +184,11 @@ type Body struct {
 // buildRequestBody builds the request body for the provider
 func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoint, alert *alert.Alert, result *endpoint.Result, resolved bool) []byte {
 	var message, formattedConditionResults, tag string
-    priority := cfg.Priority
+	priority := cfg.Priority
 	if resolved {
 		tag = "white_check_mark"
 		message = "An alert has been resolved after passing successfully " + strconv.Itoa(alert.SuccessThreshold) + " time(s) in a row"
-        priority = cfg.ResolvedPriority
+		priority = cfg.ResolvedPriority
 	} else {
 		tag = "rotating_light"
 		message = "An alert has been triggered due to having failed " + strconv.Itoa(alert.FailureThreshold) + " time(s) in a row"
