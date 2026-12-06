@@ -132,7 +132,7 @@ func (provider *AlertProvider) Validate() error {
 				return ErrDuplicateGroupOverride
 			}
 			if override.ResolvedPriority < 0 || override.ResolvedPriority >= 6 {
-				return ErrDuplicateGroupOverride
+				return ErrInvalidResolvedPriority
 			}
 			registeredGroups[override.Group] = true
 		}
