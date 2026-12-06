@@ -418,6 +418,20 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 			Name: "provider-resolved-priority-unset-default-priority",
 			Provider: AlertProvider{
 				DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5},
+				Overrides:     []Override{
+					{
+						Config: Config{ResolvedPriority: 2},
+					},
+				},
+			},
+			InputGroup:     "",
+			InputAlert:     alert.Alert{},
+			ExpectedOutput: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5, ResolvedPriority: 2},
+		},
+		{
+			Name: "provider-resolved-priority-set-override",
+			Provider: AlertProvider{
+				DefaultConfig: Config{URL: "https://ntfy.sh", Topic: "example", Priority: 5},
 				Overrides:     nil,
 			},
 			InputGroup:     "",
