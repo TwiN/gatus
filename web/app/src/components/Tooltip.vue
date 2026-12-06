@@ -125,21 +125,24 @@ const left = ref(0)
 const tooltip = ref(null)
 const targetElement = ref(null)
 const hoveringTooltip = ref(false)
-let hideTimeout = null
+const hideTimeout = ref(null)
 
 const HIDE_DELAY_MS = 200
 
 const cancelScheduledHide = () => {
-  if (hideTimeout) {
-    clearTimeout(hideTimeout)
-    hideTimeout = null
+  if (hideTimeout.value) {
+    clearTimeout(hideTimeout.value)
+    hideTimeout.value = null
   }
 }
 
 const scheduleHide = () => {
+  if (props.isPersistent) {
+    return
+  }
   cancelScheduledHide()
-  hideTimeout = setTimeout(() => {
-    hideTimeout = null
+  hideTimeout.value = setTimeout(() => {
+    hideTimeout.value = null
     if (!hoveringTooltip.value && !props.isPersistent) {
       hidden.value = true
       targetElement.value = null
@@ -150,14 +153,11 @@ const scheduleHide = () => {
 const handleTooltipMouseEnter = () => {
   cancelScheduledHide()
   hoveringTooltip.value = true
-  hidden.value = false
 }
 
 const handleTooltipMouseLeave = () => {
   hoveringTooltip.value = false
-  if (!props.isPersistent) {
-    scheduleHide()
-  }
+  scheduleHide()
 }
 
 // Computed properties
