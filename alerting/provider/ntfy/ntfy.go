@@ -23,22 +23,23 @@ const (
 )
 
 var (
-	ErrInvalidToken           = errors.New("invalid token")
-	ErrTopicNotSet            = errors.New("topic not set")
-	ErrInvalidPriority        = errors.New("priority must between 1 and 5 inclusively")
-	ErrDuplicateGroupOverride = errors.New("duplicate group override")
+	ErrInvalidToken            = errors.New("invalid token")
+	ErrTopicNotSet             = errors.New("topic not set")
+	ErrInvalidPriority		   = errors.New("priority must between 1 and 5 inclusively")
+	ErrInvalidResolvedPriority = errors.New("resolved-priority must between 1 and 5 inclusively")
+	ErrDuplicateGroupOverride  = errors.New("duplicate group override")
 )
 
 type Config struct {
 	Topic            string `yaml:"topic"`
-	URL              string `yaml:"url,omitempty"`              // Defaults to DefaultURL
-	Priority         int    `yaml:"priority,omitempty"`         // Defaults to DefaultPriority
-	ResolvedPriority int    `yaml:"resolved-priority,omitempty"`// Defaults to Priority
-	Token            string `yaml:"token,omitempty"`            // Defaults to ""
-	Email            string `yaml:"email,omitempty"`            // Defaults to ""
-	Click            string `yaml:"click,omitempty"`            // Defaults to ""
-	DisableFirebase  bool   `yaml:"disable-firebase,omitempty"` // Defaults to false
-	DisableCache     bool   `yaml:"disable-cache,omitempty"`    // Defaults to false
+	URL              string `yaml:"url,omitempty"`               // Defaults to DefaultURL
+	Priority         int    `yaml:"priority,omitempty"`          // Defaults to DefaultPriority
+	ResolvedPriority int    `yaml:"resolved-priority,omitempty"`	// Defaults to Priority
+	Token            string `yaml:"token,omitempty"`             // Defaults to ""
+	Email            string `yaml:"email,omitempty"`             // Defaults to ""
+	Click            string `yaml:"click,omitempty"`             // Defaults to ""
+	DisableFirebase  bool   `yaml:"disable-firebase,omitempty"`  // Defaults to false
+	DisableCache     bool   `yaml:"disable-cache,omitempty"`     // Defaults to false
 }
 
 func (cfg *Config) Validate() error {
@@ -49,7 +50,7 @@ func (cfg *Config) Validate() error {
 		cfg.Priority = DefaultPriority
 	}
 	if cfg.ResolvedPriority == 0 {
-		cfg.ResolvedPriority = cfg.Priority 
+		cfg.ResolvedPriority = cfg.Priority
 	}
 	if len(cfg.Token) > 0 && !strings.HasPrefix(cfg.Token, TokenPrefix) {
 		return ErrInvalidToken
@@ -57,8 +58,11 @@ func (cfg *Config) Validate() error {
 	if len(cfg.Topic) == 0 {
 		return ErrTopicNotSet
 	}
-	if cfg.Priority < 1 || cfg.Priority > 5 || cfg.ResolvedPriority < 1 || cfg.ResolvedPriority > 5 {
+	if cfg.Priority < 1 || cfg.Priority > 5 {
 		return ErrInvalidPriority
+	}
+	if cfg.ResolvedPriority < 1 || cfg.ResolvedPriority > 5 {
+		return ErrInvalidResolvedPriority
 	}
 	return nil
 }
