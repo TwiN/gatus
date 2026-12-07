@@ -75,6 +75,7 @@ func (cfg *Config) Validate() error {
 		return ErrPushURLNotSet
 	}
 	parsedURL, err := url.Parse(cfg.PushURL)
+	// ContainsAny also catches a bare trailing "?" or "#", which url.Parse turns into an empty RawQuery or Fragment
 	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" || parsedURL.RawQuery != "" || parsedURL.Fragment != "" || strings.ContainsAny(cfg.PushURL, "?#") {
 		return ErrInvalidPushURL
 	}
@@ -159,7 +160,10 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 		return err
 	}
 	defer response.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(response.Body, maxResponseBodySize))
+	body, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBodySize))
+	if err != nil {
+		return fmt.Errorf("failed to read response from Opush alert provider: %w", err)
+	}
 	if response.StatusCode > 399 {
 		return fmt.Errorf("call to Opush alert provider returned status code %d: %s", response.StatusCode, string(body))
 	}
