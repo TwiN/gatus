@@ -799,7 +799,7 @@ func TestCanCreateSSHConnection(t *testing.T) {
 
 func TestCheckSSHBanner(t *testing.T) {
 	t.Parallel()
-	cfg := &Config{Timeout: 3}
+	cfg := &Config{Timeout: 5 * time.Second}
 	t.Run("no-auth-ssh", func(t *testing.T) {
 		connected, status, err := CheckSSHBanner("tty.sdf.org", cfg)
 		if err != nil {
@@ -824,4 +824,40 @@ func TestCheckSSHBanner(t *testing.T) {
 			t.Errorf("Expected: 1, got: %v", status)
 		}
 	})
+}
+
+func TestCheckSSHBannerTimeout(t *testing.T) {
+	t.Parallel()
+	scenarios := []struct {
+		name              string
+		bannerDelay       time.Duration
+		timeout           time.Duration
+		expectedConnected bool
+	}{
+		{name: "banner-within-timeout", bannerDelay: 1500 * time.Millisecond, timeout: 5 * time.Second, expectedConnected: true},
+		{name: "banner-after-timeout", bannerDelay: 600 * time.Millisecond, timeout: 100 * time.Millisecond, expectedConnected: false},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatalf("failed to listen: %v", err)
+			}
+			defer listener.Close()
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				time.Sleep(scenario.bannerDelay)
+				_, _ = conn.Write([]byte("SSH-2.0-test\r\n"))
+			}()
+			connected, _, err := CheckSSHBanner(listener.Addr().String(), &Config{Timeout: scenario.timeout})
+			if connected != scenario.expectedConnected {
+				t.Errorf("expected connected to be %v, got %v (err: %v)", scenario.expectedConnected, connected, err)
+			}
+		})
+	}
 }
