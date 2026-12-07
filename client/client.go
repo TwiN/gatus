@@ -69,11 +69,13 @@ func GetDomainExpiration(hostname string) (domainExpiration time.Duration, err e
 			return domainExpiration, nil
 		}
 	}
-	whoisResponse, err := queryDomainExpiration(hostname)
-	if err != nil && strings.Count(hostname, ".") >= 2 {
-		// Registries only know registered domains, so a subdomain such as
-		// www.example.com has no expiration date: retry with its parent domain.
-		whoisResponse, err = queryDomainExpiration(hostname[strings.Index(hostname, ".")+1:])
+	// Registries only know registered domains, so a subdomain such as
+	// www.example.com has no expiration date: retry with each parent domain.
+	domain := strings.TrimSuffix(hostname, ".")
+	whoisResponse, err := queryDomainExpiration(domain)
+	for err != nil && strings.Count(domain, ".") >= 2 {
+		domain = domain[strings.Index(domain, ".")+1:]
+		whoisResponse, err = queryDomainExpiration(domain)
 	}
 	if err != nil {
 		if !retrievedCachedValue { // Add an error unless we already retrieved a cached value
