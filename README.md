@@ -3035,6 +3035,10 @@ remote:
 ## Deployment
 Many examples can be found in the [.examples](.examples) folder, but this section will focus on the most popular ways of deploying Gatus.
 
+You can also deploy it on a VPS with NodeRings:
+
+[![Deploy on NodeRings](https://noderings.com/badges/deploy-on-noderings.svg)](https://noderings.com/deploy/gatus)
+
 
 ### Docker
 To run Gatus locally with Docker:
