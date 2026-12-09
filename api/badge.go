@@ -4,12 +4,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/TwiN/gatus/v5/config"
+	"github.com/TwiN/gatus/v5/config/endpoint"
 	"github.com/TwiN/gatus/v5/config/endpoint/ui"
 	"github.com/TwiN/gatus/v5/storage/store"
 	"github.com/TwiN/gatus/v5/storage/store/common"
@@ -24,6 +26,7 @@ const (
 	badgeColorHexPassable = "#ccb311"
 	badgeColorHexBad      = "#cc8111"
 	badgeColorHexVeryBad  = "#c7130a"
+	badgeColorHexUnknown  = "#9f9f9f"
 )
 
 const (
@@ -175,6 +178,54 @@ func HealthBadgeShields(c *fiber.Ctx) error {
 	return c.Status(200).Send(jsonData)
 }
 
+// CertificateExpirationBadge shows the certificate lifetime remaining from the latest endpoint check.
+func CertificateExpirationBadge(c *fiber.Ctx) error {
+	key, err := url.QueryUnescape(c.Params("key"))
+	if err != nil {
+		return c.Status(400).SendString("invalid key encoding")
+	}
+	status, err := store.Get().GetEndpointStatusByKey(key, paging.NewEndpointStatusParams().WithResults(1, 1))
+	if err != nil {
+		if errors.Is(err, common.ErrEndpointNotFound) {
+			return c.Status(404).SendString(err.Error())
+		}
+		return c.Status(500).SendString(err.Error())
+	}
+	var latest *endpoint.Result
+	if len(status.Results) > 0 {
+		latest = status.Results[0]
+	}
+	value, color := certificateExpirationBadgeValue(latest, time.Now())
+	c.Set("Content-Type", "image/svg+xml")
+	c.Set("Cache-Control", "no-cache, no-store, must-revalidate")
+	c.Set("Expires", "0")
+	return c.Status(200).Send(generateBadgeSVG("certificate", value, color, 70, len(value)*11))
+}
+
+func certificateExpirationBadgeValue(latest *endpoint.Result, now time.Time) (string, string) {
+	if latest == nil || latest.CertificateExpiration == 0 || latest.Timestamp.IsZero() {
+		return "unknown", badgeColorHexUnknown
+	}
+	remaining := latest.Timestamp.Add(latest.CertificateExpiration).Sub(now)
+	if remaining <= 0 {
+		return "expired", badgeColorHexVeryBad
+	}
+	const day = 24 * time.Hour
+	color := badgeColorHexVeryBad
+	if remaining > 30*day {
+		color = badgeColorHexAwesome
+	} else if remaining >= 7*day {
+		color = badgeColorHexPassable
+	}
+	if remaining >= 2*day {
+		return fmt.Sprintf("%dd", remaining/day), color
+	}
+	if remaining >= time.Hour {
+		return fmt.Sprintf("%dh", remaining/time.Hour), color
+	}
+	return "<1h", color
+}
+
 func generateUptimeBadgeSVG(duration string, uptime float64) []byte {
 	var labelWidth, valueWidth, valueWidthAdjustment int
 	switch duration {
@@ -194,38 +245,7 @@ func generateUptimeBadgeSVG(duration string, uptime float64) []byte {
 		valueWidthAdjustment = -10
 	}
 	valueWidth = (len(sanitizedValue) * 11) + valueWidthAdjustment
-	width := labelWidth + valueWidth
-	labelX := labelWidth / 2
-	valueX := labelWidth + (valueWidth / 2)
-	svg := []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20">
-  <linearGradient id="b" x2="0" y2="100%%">
-    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
-    <stop offset="1" stop-opacity=".1"/>
-  </linearGradient>
-  <mask id="a">
-    <rect width="%d" height="20" rx="3" fill="#fff"/>
-  </mask>
-  <g mask="url(#a)">
-    <path fill="#555" d="M0 0h%dv20H0z"/>
-    <path fill="%s" d="M%d 0h%dv20H%dz"/>
-    <path fill="url(#b)" d="M0 0h%dv20H0z"/>
-  </g>
-  <g fill="#fff" text-anchor="middle" font-family="DejaVu Sans,Verdana,Geneva,sans-serif" font-size="11">
-    <text x="%d" y="15" fill="#010101" fill-opacity=".3">
-      uptime %s
-    </text>
-    <text x="%d" y="14">
-      uptime %s
-    </text>
-    <text x="%d" y="15" fill="#010101" fill-opacity=".3">
-      %s
-    </text>
-    <text x="%d" y="14">
-      %s
-    </text>
-  </g>
-</svg>`, width, width, labelWidth, color, labelWidth, valueWidth, labelWidth, width, labelX, duration, labelX, duration, valueX, sanitizedValue, valueX, sanitizedValue))
-	return svg
+	return generateBadgeSVG("uptime "+duration, sanitizedValue, color, labelWidth, valueWidth)
 }
 
 func getBadgeColorFromUptime(uptime float64) string {
@@ -259,38 +279,7 @@ func generateResponseTimeBadgeSVG(duration string, averageResponseTime int, key 
 	color := getBadgeColorFromResponseTime(averageResponseTime, key, cfg)
 	sanitizedValue := strconv.Itoa(averageResponseTime) + "ms"
 	valueWidth = len(sanitizedValue) * 11
-	width := labelWidth + valueWidth
-	labelX := labelWidth / 2
-	valueX := labelWidth + (valueWidth / 2)
-	svg := []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20">
-  <linearGradient id="b" x2="0" y2="100%%">
-    <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
-    <stop offset="1" stop-opacity=".1"/>
-  </linearGradient>
-  <mask id="a">
-    <rect width="%d" height="20" rx="3" fill="#fff"/>
-  </mask>
-  <g mask="url(#a)">
-    <path fill="#555" d="M0 0h%dv20H0z"/>
-    <path fill="%s" d="M%d 0h%dv20H%dz"/>
-    <path fill="url(#b)" d="M0 0h%dv20H0z"/>
-  </g>
-  <g fill="#fff" text-anchor="middle" font-family="DejaVu Sans,Verdana,Geneva,sans-serif" font-size="11">
-    <text x="%d" y="15" fill="#010101" fill-opacity=".3">
-      response time %s
-    </text>
-    <text x="%d" y="14">
-      response time %s
-    </text>
-    <text x="%d" y="15" fill="#010101" fill-opacity=".3">
-      %s
-    </text>
-    <text x="%d" y="14">
-      %s
-    </text>
-  </g>
-</svg>`, width, width, labelWidth, color, labelWidth, valueWidth, labelWidth, width, labelX, duration, labelX, duration, valueX, sanitizedValue, valueX, sanitizedValue))
-	return svg
+	return generateBadgeSVG("response time "+duration, sanitizedValue, color, labelWidth, valueWidth)
 }
 
 func getBadgeColorFromResponseTime(responseTime int, key string, cfg *config.Config) string {
@@ -308,7 +297,7 @@ func getBadgeColorFromResponseTime(responseTime int, key string, cfg *config.Con
 }
 
 func generateHealthBadgeSVG(healthStatus string) []byte {
-	var labelWidth, valueWidth int
+	var valueWidth int
 	switch healthStatus {
 	case HealthStatusUp:
 		valueWidth = 28
@@ -318,13 +307,16 @@ func generateHealthBadgeSVG(healthStatus string) []byte {
 		valueWidth = 10
 	default:
 	}
-	color := getBadgeColorFromHealth(healthStatus)
-	labelWidth = 48
+	return generateBadgeSVG("health", healthStatus, getBadgeColorFromHealth(healthStatus), 48, valueWidth)
+}
 
+func generateBadgeSVG(label, value, color string, labelWidth, valueWidth int) []byte {
 	width := labelWidth + valueWidth
 	labelX := labelWidth / 2
 	valueX := labelWidth + (valueWidth / 2)
-	svg := []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20">
+	label = html.EscapeString(label)
+	value = html.EscapeString(value)
+	return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="20">
   <linearGradient id="b" x2="0" y2="100%%">
     <stop offset="0" stop-color="#bbb" stop-opacity=".1"/>
     <stop offset="1" stop-opacity=".1"/>
@@ -339,10 +331,10 @@ func generateHealthBadgeSVG(healthStatus string) []byte {
   </g>
   <g fill="#fff" text-anchor="middle" font-family="DejaVu Sans,Verdana,Geneva,sans-serif" font-size="11">
     <text x="%d" y="15" fill="#010101" fill-opacity=".3">
-      health
+      %s
     </text>
     <text x="%d" y="14">
-      health
+      %s
     </text>
     <text x="%d" y="15" fill="#010101" fill-opacity=".3">
       %s
@@ -351,9 +343,7 @@ func generateHealthBadgeSVG(healthStatus string) []byte {
       %s
     </text>
   </g>
-</svg>`, width, width, labelWidth, color, labelWidth, valueWidth, labelWidth, width, labelX, labelX, valueX, healthStatus, valueX, healthStatus))
-
-	return svg
+</svg>`, width, width, labelWidth, color, labelWidth, valueWidth, labelWidth, width, labelX, label, labelX, label, valueX, value, valueX, value))
 }
 
 func generateHealthBadgeShields(healthStatus string) ([]byte, error) {

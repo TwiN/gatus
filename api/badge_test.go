@@ -1,9 +1,11 @@
 package api
 
 import (
+	"encoding/xml"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -13,6 +15,81 @@ import (
 	"github.com/TwiN/gatus/v5/storage/store"
 	"github.com/TwiN/gatus/v5/watchdog"
 )
+
+func TestCertificateExpirationBadge(t *testing.T) {
+	defer store.Get().Clear()
+	ep := &endpoint.Endpoint{Name: "certificate"}
+	now := time.Now()
+	if err := store.Get().InsertEndpointResult(ep, &endpoint.Result{Timestamp: now.Add(-72 * time.Hour), CertificateExpiration: 60 * 24 * time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	router := New(&config.Config{}).Router()
+	path := "/api/v1/endpoints/" + ep.Key() + "/certificate-expiration/badge.svg"
+	for _, tc := range []struct {
+		age      time.Duration
+		validity time.Duration
+		value    string
+	}{
+		{48 * time.Hour, 8*24*time.Hour + 12*time.Hour, "6d"},
+		{12 * time.Hour, time.Hour, "expired"},
+		{time.Hour, 90 * time.Minute, "<1h"},
+		{0, 0, "unknown"},
+	} {
+		t.Run(tc.value, func(t *testing.T) {
+			if err := store.Get().InsertEndpointResult(ep, &endpoint.Result{Timestamp: now.Add(-tc.age), CertificateExpiration: tc.validity}); err != nil {
+				t.Fatal(err)
+			}
+			response, err := router.Test(httptest.NewRequest(http.MethodGet, path, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK || response.Header.Get("Content-Type") != "image/svg+xml" {
+				t.Fatalf("expected SVG, got HTTP %d and Content-Type %q", response.StatusCode, response.Header.Get("Content-Type"))
+			}
+			if response.Header.Get("Cache-Control") != "no-cache, no-store, must-revalidate" || response.Header.Get("Expires") != "0" {
+				t.Errorf("unexpected cache headers: %v", response.Header)
+			}
+			var svg struct {
+				XMLName xml.Name `xml:"http://www.w3.org/2000/svg svg"`
+				Text    []string `xml:"g>text"`
+			}
+			if err := xml.NewDecoder(response.Body).Decode(&svg); err != nil {
+				t.Fatal(err)
+			}
+			if len(svg.Text) != 4 || strings.TrimSpace(svg.Text[1]) != "certificate" || strings.TrimSpace(svg.Text[3]) != tc.value {
+				t.Errorf("unexpected badge text: %q", svg.Text)
+			}
+		})
+	}
+}
+
+func TestCertificateExpirationBadgeValue(t *testing.T) {
+	const day = 24 * time.Hour
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		until time.Duration
+		value string
+		color string
+	}{
+		{"unavailable", 0, "unknown", badgeColorHexUnknown},
+		{"expired", -time.Hour, "expired", badgeColorHexVeryBad},
+		{"under an hour", time.Minute, "<1h", badgeColorHexVeryBad},
+		{"hours", 36 * time.Hour, "36h", badgeColorHexVeryBad},
+		{"under seven days", 7*day - time.Second, "6d", badgeColorHexVeryBad},
+		{"seven days", 7 * day, "7d", badgeColorHexPassable},
+		{"thirty days", 30 * day, "30d", badgeColorHexPassable},
+		{"over thirty days", 30*day + time.Second, "30d", badgeColorHexAwesome},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			result := &endpoint.Result{Timestamp: now, CertificateExpiration: tc.until}
+			if value, color := certificateExpirationBadgeValue(result, now); value != tc.value || color != tc.color {
+				t.Errorf("expected %q (%s), got %q (%s)", tc.value, tc.color, value, color)
+			}
+		})
+	}
+}
 
 func TestBadge(t *testing.T) {
 	defer store.Get().Clear()
@@ -45,6 +122,11 @@ func TestBadge(t *testing.T) {
 		Gzip         bool
 	}
 	scenarios := []Scenario{
+		{
+			Name:         "badge-certificate-expiration-for-invalid-key",
+			Path:         "/api/v1/endpoints/invalid_key/certificate-expiration/badge.svg",
+			ExpectedCode: http.StatusNotFound,
+		},
 		{
 			Name:         "badge-uptime-1h",
 			Path:         "/api/v1/endpoints/core_frontend/uptimes/1h/badge.svg",
