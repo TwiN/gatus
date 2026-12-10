@@ -2740,3 +2740,130 @@ func TestResolveTunnelForClientConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestParseAndValidateConfigBytesWithDefaultUserAgent(t *testing.T) {
+	t.Parallel()
+	t.Run("applies-global-user-agent-with-per-endpoint-override-and-suites", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := parseAndValidateConfigBytes([]byte(`
+user-agent: "CustomDefaultAgent/1.0"
+
+endpoints:
+  - name: default-ua
+    url: https://example.com/health
+    conditions:
+      - "[STATUS] == 200"
+  - name: override-ua
+    url: https://example.com/custom
+    headers:
+      user-agent: "CustomAgent/2.0"
+    conditions:
+      - "[STATUS] == 200"
+
+suites:
+  - name: suite-check
+    endpoints:
+      - name: suite-default
+        url: https://example.com/suite-default
+        conditions:
+          - "[STATUS] == 200"
+      - name: suite-override
+        url: https://example.com/suite-override
+        headers:
+          User-Agent: "SuiteAgent/3.0"
+        conditions:
+          - "[STATUS] == 200"
+`))
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if cfg.UserAgent != "CustomDefaultAgent/1.0" {
+			t.Fatalf("unexpected cfg.UserAgent: %q", cfg.UserAgent)
+		}
+		if got := cfg.Endpoints[0].Headers[endpoint.UserAgentHeader]; got != "CustomDefaultAgent/1.0" {
+			t.Errorf("expected global default user-agent for endpoint 0, got %q", got)
+		}
+		if got := cfg.Endpoints[1].Headers["user-agent"]; got != "CustomAgent/2.0" {
+			t.Errorf("expected endpoint override user-agent, got %q (headers=%v)", got, cfg.Endpoints[1].Headers)
+		}
+		if _, hasCanonical := cfg.Endpoints[1].Headers[endpoint.UserAgentHeader]; hasCanonical {
+			t.Errorf("did not expect duplicate %q header when lowercase user-agent is set", endpoint.UserAgentHeader)
+		}
+		if got := cfg.Suites[0].Endpoints[0].Headers[endpoint.UserAgentHeader]; got != "CustomDefaultAgent/1.0" {
+			t.Errorf("expected global default user-agent for suite endpoint 0, got %q", got)
+		}
+		if got := cfg.Suites[0].Endpoints[1].Headers[endpoint.UserAgentHeader]; got != "SuiteAgent/3.0" {
+			t.Errorf("expected suite endpoint override user-agent, got %q", got)
+		}
+	})
+
+	t.Run("falls-back-to-gatus-user-agent-when-empty-or-whitespace", func(t *testing.T) {
+		t.Parallel()
+		cfg, err := parseAndValidateConfigBytes([]byte(`
+user-agent: "   "
+
+endpoints:
+  - name: website
+    url: https://example.com/health
+    conditions:
+      - "[STATUS] == 200"
+
+suites:
+  - name: suite-check
+    endpoints:
+      - name: suite-ep
+        url: https://example.com/suite
+        conditions:
+          - "[STATUS] == 200"
+`))
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if got := cfg.Endpoints[0].Headers[endpoint.UserAgentHeader]; got != endpoint.GatusUserAgent {
+			t.Errorf("expected %q, got %q", endpoint.GatusUserAgent, got)
+		}
+		if got := cfg.Suites[0].Endpoints[0].Headers[endpoint.UserAgentHeader]; got != endpoint.GatusUserAgent {
+			t.Errorf("expected suite %q, got %q", endpoint.GatusUserAgent, got)
+		}
+	})
+}
+
+func TestLoadConfigurationFromDirectoryWithDefaultUserAgent(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	coreYAML := `
+user-agent: "CustomDefaultAgent/1.0"
+`
+	endpointsYAML := `
+endpoints:
+  - name: first
+    url: https://example.com/1
+    conditions:
+      - "[STATUS] == 200"
+  - name: second
+    url: https://example.com/2
+    headers:
+      User-Agent: "ExplicitAgent/1.0"
+    conditions:
+      - "[STATUS] == 200"
+`
+	if err := os.WriteFile(filepath.Join(dir, "00-core.yaml"), []byte(coreYAML), 0644); err != nil {
+		t.Fatalf("failed writing 00-core.yaml: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "01-endpoints.yaml"), []byte(endpointsYAML), 0644); err != nil {
+		t.Fatalf("failed writing 01-endpoints.yaml: %v", err)
+	}
+	cfg, err := LoadConfiguration(dir)
+	if err != nil {
+		t.Fatalf("LoadConfiguration(%s) failed: %v", dir, err)
+	}
+	if len(cfg.Endpoints) != 2 {
+		t.Fatalf("expected 2 endpoints, got %d", len(cfg.Endpoints))
+	}
+	if got := cfg.Endpoints[0].Headers[endpoint.UserAgentHeader]; got != "CustomDefaultAgent/1.0" {
+		t.Errorf("expected global user-agent from 00-core.yaml, got %q", got)
+	}
+	if got := cfg.Endpoints[1].Headers[endpoint.UserAgentHeader]; got != "ExplicitAgent/1.0" {
+		t.Errorf("expected explicit override user-agent, got %q", got)
+	}
+}

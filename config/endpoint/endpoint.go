@@ -267,6 +267,19 @@ func (e *Endpoint) ValidateAndSetDefaults() error {
 	return nil
 }
 
+// ApplyDefaultUserAgent sets the User-Agent header to defaultUserAgent when defaultUserAgent
+// is non-empty (after trimming whitespace) and the endpoint does not already specify a User-Agent header.
+func (e *Endpoint) ApplyDefaultUserAgent(defaultUserAgent string) {
+	defaultUserAgent = strings.TrimSpace(defaultUserAgent)
+	if defaultUserAgent == "" || hasHeader(e.Headers, UserAgentHeader) {
+		return
+	}
+	if e.Headers == nil {
+		e.Headers = make(map[string]string)
+	}
+	e.Headers[UserAgentHeader] = defaultUserAgent
+}
+
 // DisplayName returns an identifier made up of the Name and, if not empty, the Group.
 func (e *Endpoint) DisplayName() string {
 	if len(e.Group) > 0 {
