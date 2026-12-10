@@ -169,6 +169,7 @@ func (c *OIDCConfig) setSessionCookie(w http.ResponseWriter, idToken *oidc.IDTok
 		Value:    sessionID,
 		Path:     "/",
 		MaxAge:   int(c.SessionTTL.Seconds()),
+		HttpOnly: true,
 		SameSite: http.SameSiteStrictMode,
 	})
 }
