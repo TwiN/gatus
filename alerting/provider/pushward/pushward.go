@@ -20,9 +20,10 @@ const (
 	defaultLevel         = "time-sensitive"
 	defaultResolvedLevel = "active"
 
+	// maximumTitleLength is the longest title the PushWard API accepts, in characters
 	maximumTitleLength = 256
 
-	// maximumEncodedTextSize is the space for the JSON encoded title and body, since push services refuse a payload over 4096 bytes
+	// maximumEncodedTextSize is the space for the JSON encoded title and body: push services refuse a payload over 4096 bytes, and 512 of them are kept for the rest of it
 	maximumEncodedTextSize = 3584
 )
 
