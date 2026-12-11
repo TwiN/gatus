@@ -517,6 +517,16 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 			ExpectedOutput: Config{IntegrationKey: "default-key", Level: "time-sensitive", ResolvedLevel: "active"},
 		},
 		{
+			Name: "provider-with-override-specify-no-group-and-alert-override--alert-override-should-apply",
+			Provider: AlertProvider{
+				DefaultConfig: Config{IntegrationKey: "default-key"},
+				Overrides:     []Override{{Group: "group", Config: Config{Level: "critical"}}},
+			},
+			InputGroup:     "",
+			InputAlert:     alert.Alert{ProviderOverride: map[string]any{"level": "passive"}},
+			ExpectedOutput: Config{IntegrationKey: "default-key", Level: "passive", ResolvedLevel: "active"},
+		},
+		{
 			Name: "provider-with-override-specify-group-should-override",
 			Provider: AlertProvider{
 				DefaultConfig: Config{IntegrationKey: "default-key"},
