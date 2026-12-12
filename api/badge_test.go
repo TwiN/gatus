@@ -1,6 +1,7 @@
 package api
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -153,6 +154,59 @@ func TestBadge(t *testing.T) {
 			}
 			if response.StatusCode != scenario.ExpectedCode {
 				t.Errorf("%s %s should have returned %d, but returned %d instead", request.Method, request.URL, scenario.ExpectedCode, response.StatusCode)
+			}
+		})
+	}
+}
+
+func TestHealthBadgeShieldsLabel(t *testing.T) {
+	defer store.Get().Clear()
+	defer cache.Clear()
+	cfg := &config.Config{
+		Endpoints: []*endpoint.Endpoint{
+			{
+				Name:  "frontend",
+				Group: "core",
+			},
+			{
+				Name:  "backend",
+				Group: "core",
+			},
+		},
+	}
+	cfg.Endpoints[0].UIConfig = ui.GetDefaultConfig()
+	cfg.Endpoints[0].UIConfig.Badge.Label = "frontend"
+	cfg.Endpoints[1].UIConfig = ui.GetDefaultConfig()
+	watchdog.UpdateEndpointStatus(cfg.Endpoints[0], &endpoint.Result{Success: true, Connected: true, Duration: time.Millisecond, Timestamp: time.Now()})
+	watchdog.UpdateEndpointStatus(cfg.Endpoints[1], &endpoint.Result{Success: true, Connected: true, Duration: time.Millisecond, Timestamp: time.Now()})
+	router := New(cfg).Router()
+	scenarios := []struct {
+		Name          string
+		Key           string
+		ExpectedLabel string
+	}{
+		{Name: "custom-label", Key: "core_frontend", ExpectedLabel: "frontend"},
+		{Name: "default-label", Key: "core_backend", ExpectedLabel: "gatus"},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			request := httptest.NewRequest("GET", "/api/v1/endpoints/"+scenario.Key+"/health/badge.shields", http.NoBody)
+			response, err := router.Test(request)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer response.Body.Close()
+			if response.StatusCode != http.StatusOK {
+				t.Fatalf("expected status code %d, got %d", http.StatusOK, response.StatusCode)
+			}
+			var body struct {
+				Label string `json:"label"`
+			}
+			if err := json.NewDecoder(response.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Label != scenario.ExpectedLabel {
+				t.Errorf("expected label %q, got %q", scenario.ExpectedLabel, body.Label)
 			}
 		})
 	}
