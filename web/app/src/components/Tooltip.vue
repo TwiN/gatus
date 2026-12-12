@@ -3,11 +3,13 @@
     id="tooltip"
     ref="tooltip"
     :class="[
-      'absolute z-50 px-3 py-2 text-sm rounded-md shadow-lg border transition-all duration-200',
+      'absolute z-50 px-3 py-2 text-sm rounded-md shadow-lg border transition-all duration-200 select-text',
       'bg-popover text-popover-foreground border-border',
       hidden ? 'invisible opacity-0' : 'visible opacity-100'
     ]"
     :style="`top: ${top}px; left: ${left}px;`"
+    @mouseenter="handleTooltipMouseEnter"
+    @mouseleave="handleTooltipMouseLeave"
   >
     <div v-if="result" class="space-y-2">
       <!-- Status (for suite results) -->
@@ -122,6 +124,41 @@ const top = ref(0)
 const left = ref(0)
 const tooltip = ref(null)
 const targetElement = ref(null)
+const hoveringTooltip = ref(false)
+const hideTimeout = ref(null)
+
+const HIDE_DELAY_MS = 200
+
+const cancelScheduledHide = () => {
+  if (hideTimeout.value) {
+    clearTimeout(hideTimeout.value)
+    hideTimeout.value = null
+  }
+}
+
+const scheduleHide = () => {
+  if (props.isPersistent) {
+    return
+  }
+  cancelScheduledHide()
+  hideTimeout.value = setTimeout(() => {
+    hideTimeout.value = null
+    if (!hoveringTooltip.value && !props.isPersistent) {
+      hidden.value = true
+      targetElement.value = null
+    }
+  }, HIDE_DELAY_MS)
+}
+
+const handleTooltipMouseEnter = () => {
+  cancelScheduledHide()
+  hoveringTooltip.value = true
+}
+
+const handleTooltipMouseLeave = () => {
+  hoveringTooltip.value = false
+  scheduleHide()
+}
 
 // Computed properties
 const isSuiteResult = computed(() => {
@@ -210,10 +247,8 @@ const reposition = async () => {
     // Update position
     await updatePosition()
   } else if (props.event.type === 'mouseleave') {
-    // Only hide on mouseleave if not in persistent mode
     if (!props.isPersistent) {
-      hidden.value = true
-      targetElement.value = null
+      scheduleHide()
     }
   }
 }
@@ -229,6 +264,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  cancelScheduledHide()
   window.removeEventListener('resize', handleResize)
 })
 
@@ -236,12 +272,12 @@ onUnmounted(() => {
 watch(() => props.event, (newEvent) => {
   if (newEvent && newEvent.type) {
     if (newEvent.type === 'mouseenter' || newEvent.type === 'click') {
+      cancelScheduledHide()
       hidden.value = false
       nextTick(() => reposition())
     } else if (newEvent.type === 'mouseleave') {
-      // Only hide on mouseleave if not in persistent mode
       if (!props.isPersistent) {
-        hidden.value = true
+        scheduleHide()
       }
     }
   }
@@ -256,10 +292,9 @@ watch(() => props.result, () => {
 // Watch for persistent state changes and result changes
 watch(() => [props.isPersistent, props.result], ([isPersistent, result]) => {
   if (!isPersistent && !result) {
-    // Hide tooltip when both persistent mode is off and no result
-    hidden.value = true
+    scheduleHide()
   } else if (result && (isPersistent || props.event?.type === 'mouseenter')) {
-    // Show tooltip when there's a result and either persistent or hovering
+    cancelScheduledHide()
     hidden.value = false
     nextTick(() => reposition())
   }
