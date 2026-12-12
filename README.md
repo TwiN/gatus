@@ -146,6 +146,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Uptime](#uptime)
     - [Health](#health)
     - [Health (Shields.io)](#health-shieldsio)
+    - [Certificate expiration](#certificate-expiration)
     - [Response time](#response-time)
     - [Response time (chart)](#response-time-chart)
       - [How to change the color thresholds of the response time badge](#how-to-change-the-color-thresholds-of-the-response-time-badge)
@@ -3710,6 +3711,18 @@ https://example.com/api/v1/endpoints/core_frontend/health/badge.shields
 ```
 
 See more information about the Shields.io badge endpoint [here](https://shields.io/badges/endpoint-badge).
+
+
+#### Certificate expiration
+Use this URL to show how much time remains on an endpoint's TLS certificate. For example, for the endpoint `frontend` in the group `core`:
+
+```
+/api/v1/endpoints/core_frontend/certificate-expiration/badge.svg
+```
+
+The badge counts down from the latest check. It shows whole days, whole hours when less than two days remain, and `<1h` during the final hour.
+It is green above 30 days, yellow from 7 through 30 days, and red below 7 days or when `expired`.
+If the latest check did not observe a certificate, the badge shows `unknown` in gray.
 
 
 #### Response time
