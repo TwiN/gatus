@@ -35,6 +35,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/newrelic"
 	"github.com/TwiN/gatus/v5/alerting/provider/ntfy"
 	"github.com/TwiN/gatus/v5/alerting/provider/opsgenie"
+	"github.com/TwiN/gatus/v5/alerting/provider/opush"
 	"github.com/TwiN/gatus/v5/alerting/provider/pagerduty"
 	"github.com/TwiN/gatus/v5/alerting/provider/plivo"
 	"github.com/TwiN/gatus/v5/alerting/provider/pushover"
@@ -1921,6 +1922,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		NewRelic:              &newrelic.AlertProvider{},
 		Ntfy:                  &ntfy.AlertProvider{},
 		Opsgenie:              &opsgenie.AlertProvider{},
+		Opush:                 &opush.AlertProvider{},
 		PagerDuty:             &pagerduty.AlertProvider{},
 		Plivo:                 &plivo.AlertProvider{},
 		Pushover:              &pushover.AlertProvider{},
@@ -1968,6 +1970,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		{alertType: alert.TypeNewRelic, expected: alertingConfig.NewRelic},
 		{alertType: alert.TypeNtfy, expected: alertingConfig.Ntfy},
 		{alertType: alert.TypeOpsgenie, expected: alertingConfig.Opsgenie},
+		{alertType: alert.TypeOpush, expected: alertingConfig.Opush},
 		{alertType: alert.TypePagerDuty, expected: alertingConfig.PagerDuty},
 		{alertType: alert.TypePlivo, expected: alertingConfig.Plivo},
 		{alertType: alert.TypePushover, expected: alertingConfig.Pushover},
@@ -1994,6 +1997,59 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 				t.Errorf("expected %s configuration", scenario.alertType)
 			}
 		})
+	}
+}
+
+func TestParseAndValidateConfigBytesWithOpushAlerting(t *testing.T) {
+	t.Parallel()
+
+	config, err := parseAndValidateConfigBytes([]byte(`
+alerting:
+  opush:
+    push-url: https://opu.sh/AbCdEfGhIjKlMnOpQrStUv
+    notification-group: gatus
+    default-alert:
+      failure-threshold: 7
+      success-threshold: 4
+      send-on-resolved: true
+    overrides:
+      - group: production
+        push-url: https://opu.sh/c/CcCcCcCcCcCcCcCcCcCc42
+        level: critical
+
+endpoints:
+  - name: api
+    group: production
+    url: https://example.com/health
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: opush
+        provider-override:
+          sound: alarm
+`))
+	if err != nil {
+		t.Fatal("expected Opush configuration to parse, got", err)
+	}
+	if config.Alerting == nil || config.Alerting.Opush == nil {
+		t.Fatal("expected Opush alerting provider")
+	}
+	if config.Alerting.GetAlertingProviderByAlertType(alert.TypeOpush) != config.Alerting.Opush {
+		t.Error("expected Opush provider to be discoverable by alert type")
+	}
+	endpointAlert := config.Endpoints[0].Alerts[0]
+	if endpointAlert.Type != alert.TypeOpush {
+		t.Errorf("expected alert type %q, got %q", alert.TypeOpush, endpointAlert.Type)
+	}
+	if endpointAlert.FailureThreshold != 7 || endpointAlert.SuccessThreshold != 4 || !endpointAlert.IsSendingOnResolved() {
+		t.Errorf("expected Opush default alert to be merged, got %#v", endpointAlert)
+	}
+	merged, err := config.Alerting.Opush.GetConfig(config.Endpoints[0].Group, endpointAlert)
+	if err != nil {
+		t.Fatal("expected merged Opush configuration to be valid, got", err)
+	}
+	if merged.PushURL != "https://opu.sh/c/CcCcCcCcCcCcCcCcCcCc42" || merged.Level != "critical" || merged.ResolvedLevel != "active" || merged.Sound != "alarm" || merged.NotificationGroup != "gatus" {
+		t.Errorf("expected group and alert overrides, got %#v", merged)
 	}
 }
 

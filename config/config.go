@@ -627,6 +627,7 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 		alert.TypeNewRelic,
 		alert.TypeNtfy,
 		alert.TypeOpsgenie,
+		alert.TypeOpush,
 		alert.TypePagerDuty,
 		alert.TypePlivo,
 		alert.TypePushover,
