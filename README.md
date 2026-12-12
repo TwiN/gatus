@@ -260,6 +260,7 @@ If you want to test it locally, see [Docker](#docker).
 | `external-endpoints`         | [External Endpoints configuration](#external-endpoints).                                                                                 | `[]`          |
 | `security`                   | [Security configuration](#security).                                                                                                     | `{}`          |
 | `concurrency`                | Maximum number of endpoints/suites to monitor concurrently. Set to `0` for unlimited. See [Concurrency](#concurrency).                   | `3`           |
+| `user-agent`                 | Default `User-Agent` request header for endpoints and suite endpoints unless overridden per endpoint.                                    | `Gatus/1.0`   |
 | `disable-monitoring-lock`    | Whether to [disable the monitoring lock](#disable-monitoring-lock). **Deprecated**: Use `concurrency: 0` instead.                        | `false`       |
 | `skip-invalid-config-update` | Whether to ignore invalid configuration update. <br />See [Reloading configuration on the fly](#reloading-configuration-on-the-fly).     | `false`       |
 | `web`                        | [Web configuration](#web).                                                                                                               | `{}`          |
