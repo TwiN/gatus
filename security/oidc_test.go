@@ -74,6 +74,29 @@ func TestOIDCConfig_setSessionCookie(t *testing.T) {
 	}
 }
 
+func TestOIDCConfig_setSessionCookieAttributes(t *testing.T) {
+	c := &OIDCConfig{}
+	responseRecorder := httptest.NewRecorder()
+	c.setSessionCookie(responseRecorder, &oidc.IDToken{Subject: "test@example.com"})
+	cookies := responseRecorder.Result().Cookies()
+	if len(cookies) != 1 {
+		t.Fatalf("expected exactly 1 cookie, got %d", len(cookies))
+	}
+	sessionCookie := cookies[0]
+	if sessionCookie.Name != cookieNameSession {
+		t.Errorf("expected cookie name %q, got %q", cookieNameSession, sessionCookie.Name)
+	}
+	if !sessionCookie.HttpOnly {
+		t.Error("expected session cookie to be HttpOnly so scripts cannot read it")
+	}
+	if sessionCookie.SameSite != http.SameSiteStrictMode {
+		t.Errorf("expected SameSite=Strict, got %v", sessionCookie.SameSite)
+	}
+	if sessionCookie.Path != "/" {
+		t.Errorf("expected Path=/, got %q", sessionCookie.Path)
+	}
+}
+
 func TestOIDCConfig_setSessionCookieWithCustomTTL(t *testing.T) {
 	customTTL := 30 * time.Minute
 	c := &OIDCConfig{SessionTTL: customTTL}
