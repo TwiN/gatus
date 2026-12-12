@@ -132,9 +132,36 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 		Provider     AlertProvider
 		Alert        alert.Alert
 		NoConditions bool
+		Errors       []string
 		Resolved     bool
 		ExpectedBody string
 	}{
+		{
+			Name:         "triggered-with-errors",
+			Errors:       []string{"connection refused", "certificate has expired"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     false,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been triggered:\\n—\\n    _healthcheck failed 3 time(s) in a row_\\n—   \\n*Description* \\ndescription-1  \\n\\n*Condition results*\\n❌ - `[CONNECTED] == true`\\n❌ - `[STATUS] == 200`\\n\\n*Errors*\\n```\\nconnection refused\\ncertificate has expired\\n```\\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
+		{
+			Name:         "triggered-with-markdown-in-errors-and-no-conditions",
+			NoConditions: true,
+			Errors:       []string{"disk_usage [root] above 90% for `/`"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     false,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been triggered:\\n—\\n    _healthcheck failed 3 time(s) in a row_\\n—   \\n*Description* \\ndescription-1  \\n\\n*Errors*\\n```\\ndisk_usage [root] above 90% for '/'\\n```\\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
+		{
+			Name:         "resolved-without-errors",
+			NoConditions: true,
+			Errors:       []string{"stale error"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &secondDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     true,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been resolved:\\n—\\n    _healthcheck passing successfully 5 time(s) in a row_\\n—   \\n*Description* \\ndescription-2  \\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
 		{
 			Name:         "triggered",
 			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
@@ -185,7 +212,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 				&scenario.Provider.DefaultConfig,
 				&endpoint.Endpoint{Name: "endpoint-name"},
 				&scenario.Alert,
-				&endpoint.Result{ConditionResults: conditionResults},
+				&endpoint.Result{ConditionResults: conditionResults, Errors: scenario.Errors},
 				scenario.Resolved,
 			)
 			if string(body) != scenario.ExpectedBody {

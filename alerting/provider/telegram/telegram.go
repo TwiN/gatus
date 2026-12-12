@@ -161,6 +161,15 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 			formattedConditionResults += fmt.Sprintf("%s - `%s`\n", prefix, conditionResult.Condition)
 		}
 	}
+	// Errors go in a pre block: legacy Markdown has no escaping inside it, so backticks are
+	// replaced, and the length is capped to stay well below Telegram's 4096-character limit.
+	if !resolved && len(result.Errors) > 0 {
+		formattedErrors := strings.ReplaceAll(strings.Join(result.Errors, "\n"), "`", "'")
+		if len(formattedErrors) > 1500 {
+			formattedErrors = formattedErrors[:1500] + "…"
+		}
+		formattedConditionResults += "\n*Errors*\n```\n" + formattedErrors + "\n```\n"
+	}
 	var text string
 	if len(alert.GetDescription()) > 0 {
 		text = fmt.Sprintf("⛑ *Gatus* \n%s \n*Description* \n%s  \n%s", message, alert.GetDescription(), formattedConditionResults)
