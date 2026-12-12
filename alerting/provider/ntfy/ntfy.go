@@ -25,7 +25,7 @@ const (
 var (
 	ErrInvalidToken            = errors.New("invalid token")
 	ErrTopicNotSet             = errors.New("topic not set")
-	ErrInvalidPriority		   = errors.New("priority must between 1 and 5 inclusively")
+	ErrInvalidPriority         = errors.New("priority must between 1 and 5 inclusively")
 	ErrInvalidResolvedPriority = errors.New("resolved-priority must between 1 and 5 inclusively")
 	ErrDuplicateGroupOverride  = errors.New("duplicate group override")
 )
