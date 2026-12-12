@@ -1,10 +1,14 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/tls"
+	"errors"
 	"io"
+	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os"
 	"runtime"
@@ -15,6 +19,8 @@ import (
 	"github.com/TwiN/gatus/v5/config/endpoint/dns"
 	"github.com/TwiN/gatus/v5/pattern"
 	"github.com/TwiN/gatus/v5/test"
+	"github.com/gorilla/websocket"
+	"golang.org/x/crypto/ssh"
 )
 
 func isIgnorableNetworkTestError(err error) bool {
@@ -247,6 +253,104 @@ func TestCanPerformStartTLS(t *testing.T) {
 	}
 }
 
+func TestCanPerformStartTLSWithIMAP(t *testing.T) {
+	// Borrow the self-signed certificate of an httptest TLS server for the fake IMAP server
+	httpsServer := httptest.NewTLSServer(http.NotFoundHandler())
+	defer httpsServer.Close()
+	tests := []struct {
+		name             string
+		starttlsResponse string
+		wantConnected    bool
+	}{
+		{name: "starttls accepted", starttlsResponse: "a1 OK Begin TLS negotiation now\r\n", wantConnected: true},
+		{name: "starttls rejected", starttlsResponse: "a1 BAD STARTTLS not supported\r\n", wantConnected: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				conn.Write([]byte("* OK [CAPABILITY IMAP4rev1 STARTTLS] Dovecot ready.\r\n"))
+				if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+					return
+				}
+				conn.Write([]byte(tt.starttlsResponse))
+				if tt.wantConnected {
+					tls.Server(conn, httpsServer.TLS).Handshake()
+				}
+			}()
+			connected, certificate, err := CanPerformStartTLS(listener.Addr().String(), &Config{Insecure: true, Timeout: 5 * time.Second})
+			if connected != tt.wantConnected {
+				t.Errorf("CanPerformStartTLS() connected=%v, wantConnected=%v, err=%v", connected, tt.wantConnected, err)
+			}
+			if tt.wantConnected && certificate == nil {
+				t.Error("expected a certificate")
+			}
+			if !tt.wantConnected && err == nil {
+				t.Error("expected an error")
+			}
+		})
+	}
+}
+
+func TestCanPerformStartTLSWithSilentServer(t *testing.T) {
+	scenarios := []struct {
+		name   string
+		config *Config
+	}{
+		{name: "default-dialer", config: &Config{Timeout: 500 * time.Millisecond}},
+		// The resolver itself is never queried since the address is an IP, but this exercises the custom dialer
+		{name: "custom-dns-resolver", config: &Config{Timeout: 500 * time.Millisecond, DNSResolver: "tcp://127.0.0.1:53"}},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			// A server that accepts the TCP connection but never sends the SMTP greeting
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			closed := make(chan struct{})
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				// Block until the client gives up and closes the connection
+				_, _ = io.Copy(io.Discard, conn)
+				close(closed)
+			}()
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := CanPerformStartTLS(listener.Addr().String(), scenario.config)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("expected an error, got none")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("CanPerformStartTLS did not respect the client timeout")
+			}
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Error("CanPerformStartTLS did not close the connection")
+			}
+		})
+	}
+}
+
 func TestCanPerformTLS(t *testing.T) {
 	type args struct {
 		address  string
@@ -398,6 +502,37 @@ func TestQueryWebSocket(t *testing.T) {
 	_, _, err = QueryWebSocket("ws://example.org", "body", nil, &Config{Timeout: 2 * time.Second})
 	if err == nil {
 		t.Error("expected an error due to the target not being websocket-friendly")
+	}
+}
+
+func TestQueryWebSocketWithServerThatNeverReplies(t *testing.T) {
+	t.Parallel()
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			if _, _, err := conn.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := QueryWebSocket("ws"+strings.TrimPrefix(server.URL, "http"), "body", nil, &Config{Timeout: 500 * time.Millisecond})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil || !strings.Contains(err.Error(), "error reading websocket message") || !strings.Contains(err.Error(), "i/o timeout") {
+			t.Errorf("expected a read timeout error, got %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("QueryWebSocket did not return after the configured timeout elapsed")
 	}
 }
 
@@ -582,6 +717,83 @@ func TestQueryDNS(t *testing.T) {
 			}
 		})
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestCanCreateSSHConnection(t *testing.T) {
+	t.Parallel()
+	const username, password = "user", "secret"
+	scenarios := []struct {
+		name          string
+		serverConfig  *ssh.ServerConfig
+		password      string
+		expectSuccess bool
+	}{
+		{
+			name: "password",
+			serverConfig: &ssh.ServerConfig{
+				PasswordCallback: func(conn ssh.ConnMetadata, pw []byte) (*ssh.Permissions, error) {
+					if conn.User() == username && string(pw) == password {
+						return nil, nil
+					}
+					return nil, errors.New("invalid credentials")
+				},
+			},
+			password:      password,
+			expectSuccess: true,
+		},
+		{
+			name: "keyboard-interactive-only",
+			serverConfig: &ssh.ServerConfig{
+				KeyboardInteractiveCallback: func(conn ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+					answers, err := challenge("", "", []string{"Password: "}, []bool{false})
+					if err != nil {
+						return nil, err
+					}
+					if conn.User() == username && len(answers) == 1 && answers[0] == password {
+						return nil, nil
+					}
+					return nil, errors.New("invalid credentials")
+				},
+			},
+			password:      password,
+			expectSuccess: true,
+		},
+		{
+			name: "keyboard-interactive-only-wrong-password",
+			serverConfig: &ssh.ServerConfig{
+				KeyboardInteractiveCallback: func(conn ssh.ConnMetadata, challenge ssh.KeyboardInteractiveChallenge) (*ssh.Permissions, error) {
+					answers, err := challenge("", "", []string{"Password: "}, []bool{false})
+					if err != nil {
+						return nil, err
+					}
+					if conn.User() == username && len(answers) == 1 && answers[0] == password {
+						return nil, nil
+					}
+					return nil, errors.New("invalid credentials")
+				},
+			},
+			password:      "wrong",
+			expectSuccess: false,
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			address := test.StartSSHServer(t, scenario.serverConfig)
+			connected, cli, err := CanCreateSSHConnection(address, username, scenario.password, "", &Config{Timeout: 5 * time.Second})
+			if cli != nil {
+				defer cli.Close()
+			}
+			if connected != scenario.expectSuccess {
+				t.Errorf("expected connected=%v, got %v (err=%v)", scenario.expectSuccess, connected, err)
+			}
+			if scenario.expectSuccess && err != nil {
+				t.Errorf("expected no error, got %v", err)
+			}
+			if !scenario.expectSuccess && err == nil {
+				t.Error("expected an error, got nil")
+			}
+		})
 	}
 }
 
