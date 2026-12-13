@@ -16,6 +16,7 @@ import (
 	"github.com/TwiN/gatus/v5/storage/store"
 	"github.com/TwiN/gatus/v5/storage/store/common"
 	"github.com/TwiN/gatus/v5/storage/store/common/paging"
+	"github.com/TwiN/logr"
 	"github.com/gofiber/fiber/v2"
 )
 
@@ -189,7 +190,8 @@ func CertificateExpirationBadge(c *fiber.Ctx) error {
 		if errors.Is(err, common.ErrEndpointNotFound) {
 			return c.Status(404).SendString(err.Error())
 		}
-		return c.Status(500).SendString(err.Error())
+		logr.Errorf("[api.CertificateExpirationBadge] Failed to retrieve endpoint status: %v", err)
+		return c.SendStatus(fiber.StatusInternalServerError)
 	}
 	var latest *endpoint.Result
 	if len(status.Results) > 0 {

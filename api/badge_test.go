@@ -75,8 +75,10 @@ func TestCertificateExpirationBadgeValue(t *testing.T) {
 	}{
 		{"unavailable", 0, "unknown", badgeColorHexUnknown},
 		{"expired", -time.Hour, "expired", badgeColorHexVeryBad},
-		{"under an hour", time.Minute, "<1h", badgeColorHexVeryBad},
+		{"under an hour", 59 * time.Minute, "<1h", badgeColorHexVeryBad},
+		{"one hour", time.Hour, "1h", badgeColorHexVeryBad},
 		{"hours", 36 * time.Hour, "36h", badgeColorHexVeryBad},
+		{"two days", 2 * day, "2d", badgeColorHexVeryBad},
 		{"under seven days", 7*day - time.Second, "6d", badgeColorHexVeryBad},
 		{"seven days", 7 * day, "7d", badgeColorHexPassable},
 		{"thirty days", 30 * day, "30d", badgeColorHexPassable},
@@ -89,6 +91,12 @@ func TestCertificateExpirationBadgeValue(t *testing.T) {
 			}
 		})
 	}
+	t.Run("missing check timestamp", func(t *testing.T) {
+		result := &endpoint.Result{CertificateExpiration: 60 * day}
+		if value, color := certificateExpirationBadgeValue(result, now); value != "unknown" || color != badgeColorHexUnknown {
+			t.Errorf("expected unknown (%s), got %q (%s)", badgeColorHexUnknown, value, color)
+		}
+	})
 }
 
 func TestBadge(t *testing.T) {

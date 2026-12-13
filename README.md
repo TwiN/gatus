@@ -3720,7 +3720,7 @@ Use this URL to show how much time remains on an endpoint's TLS certificate. For
 /api/v1/endpoints/core_frontend/certificate-expiration/badge.svg
 ```
 
-The badge counts down from the latest check. It shows whole days, whole hours when less than two days remain, and `<1h` during the final hour.
+The badge counts down from the certificate lifetime observed at the latest check. A change to the certificate appears after the next check. The badge shows whole days, whole hours when less than two days remain, and `<1h` during the final hour.
 It is green above 30 days, yellow from 7 through 30 days, and red below 7 days or when `expired`.
 If the latest check did not observe a certificate, the badge shows `unknown` in gray.
 
