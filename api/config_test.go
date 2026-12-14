@@ -13,6 +13,7 @@ import (
 func TestConfigHandler_ServeHTTP(t *testing.T) {
 	securityConfig := &security.Config{
 		OIDC: &security.OIDCConfig{
+			Name:            "SSO",
 			IssuerURL:       "https://sso.gatus.io/",
 			RedirectURL:     "http://localhost:80/authorization-code/callback",
 			Scopes:          []string{"openid"},
@@ -41,7 +42,7 @@ func TestConfigHandler_ServeHTTP(t *testing.T) {
 	if err != nil {
 		t.Error("expected err to be nil, but was", err)
 	}
-	if string(body) != `{"announcements":[],"authenticated":false,"oidc":true}` {
-		t.Error("expected body to be `{\"announcements\":[],\"authenticated\":false,\"oidc\":true}`, but was", string(body))
+	if string(body) != `{"announcements":[],"authenticated":false,"oidc":true,"oidcName":"SSO"}` {
+		t.Error("expected body to be `{\"announcements\":[],\"authenticated\":false,\"oidc\":true,\"oidcName\":\"SSO\"}`, but was", string(body))
 	}
 }

@@ -2908,20 +2908,23 @@ security:
 
 
 #### OIDC
-| Parameter                        | Description                                                    | Default       |
-|:---------------------------------|:---------------------------------------------------------------|:--------------|
-| `security.oidc`                  | OpenID Connect configuration                                   | `{}`          |
-| `security.oidc.issuer-url`       | Issuer URL                                                     | Required `""` |
-| `security.oidc.redirect-url`     | Redirect URL. Must end with `/authorization-code/callback`     | Required `""` |
-| `security.oidc.client-id`        | Client id                                                      | Required `""` |
-| `security.oidc.client-secret`    | Client secret                                                  | Required `""` |
-| `security.oidc.scopes`           | Scopes to request. The only scope you need is `openid`.        | Required `[]` |
-| `security.oidc.allowed-subjects` | List of subjects to allow. If empty, all subjects are allowed. | `[]`          |
-| `security.oidc.session-ttl`      | Session time-to-live (e.g. `8h`, `1h30m`, `2h`).               | `8h`          |
+| Parameter                        | Description                                                                    | Default       |
+|:---------------------------------|:-------------------------------------------------------------------------------|:--------------|
+| `security.oidc`                  | OpenID Connect configuration                                                   | `{}`          |
+| `security.oidc.name`             | Friendly name of the provider, displayed on the login screen (e.g. `Keycloak`) | `OIDC` |
+| `security.oidc.issuer-url`       | Issuer URL                                                                     | Required `""` |
+| `security.oidc.redirect-url`     | Redirect URL. Must end with `/authorization-code/callback`                     | Required `""` |
+| `security.oidc.client-id`        | Client id                                                                      | Required `""` |
+| `security.oidc.client-secret`    | Client secret                                                                  | Required `""` |
+| `security.oidc.scopes`           | Scopes to request. The only scope you need is `openid`.                        | Required `[]` |
+| `security.oidc.allowed-subjects` | List of subjects to allow. If empty, all subjects are allowed.                 | `[]`          |
+| `security.oidc.session-ttl`      | Session time-to-live (e.g. `8h`, `1h30m`, `2h`).                               | `8h`          |
 
 ```yaml
 security:
   oidc:
+    # You may optionally specify a friendly name for the provider. If this is not specified, defaults to OIDC.
+    #name: "Okta"
     issuer-url: "https://example.okta.com"
     redirect-url: "https://status.example.com/authorization-code/callback"
     client-id: "123456789"
