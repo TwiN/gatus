@@ -15,11 +15,13 @@ import (
 )
 
 const (
+	DefaultOIDCName       = "OIDC"
 	DefaultOIDCSessionTTL = 8 * time.Hour
 )
 
 // OIDCConfig is the configuration for OIDC authentication
 type OIDCConfig struct {
+	Name            string        `yaml:"name"`         // e.g. Keycloak. Defaults to OIDC. Used as the friendly name of the provider on the login screen
 	IssuerURL       string        `yaml:"issuer-url"`   // e.g. https://dev-12345678.okta.com
 	RedirectURL     string        `yaml:"redirect-url"` // e.g. http://localhost:8080/authorization-code/callback
 	ClientID        string        `yaml:"client-id"`
@@ -34,6 +36,9 @@ type OIDCConfig struct {
 
 // ValidateAndSetDefaults returns whether the OIDC configuration is valid and sets default values.
 func (c *OIDCConfig) ValidateAndSetDefaults() bool {
+	if len(c.Name) == 0 {
+		c.Name = DefaultOIDCName
+	}
 	if c.SessionTTL <= 0 {
 		c.SessionTTL = DefaultOIDCSessionTTL
 	}
