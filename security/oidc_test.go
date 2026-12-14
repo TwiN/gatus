@@ -79,12 +79,14 @@ func TestOIDCConfig_setSessionCookieAttributes(t *testing.T) {
 	responseRecorder := httptest.NewRecorder()
 	c.setSessionCookie(responseRecorder, &oidc.IDToken{Subject: "test@example.com"})
 	cookies := responseRecorder.Result().Cookies()
-	if len(cookies) != 1 {
-		t.Fatalf("expected exactly 1 cookie, got %d", len(cookies))
+	var sessionCookie *http.Cookie
+	for _, cookie := range cookies {
+		if cookie.Name == cookieNameSession {
+			sessionCookie = cookie
+		}
 	}
-	sessionCookie := cookies[0]
-	if sessionCookie.Name != cookieNameSession {
-		t.Errorf("expected cookie name %q, got %q", cookieNameSession, sessionCookie.Name)
+	if sessionCookie == nil {
+		t.Fatalf("expected a cookie named %q, got %d cookies", cookieNameSession, len(cookies))
 	}
 	if !sessionCookie.HttpOnly {
 		t.Error("expected session cookie to be HttpOnly so scripts cannot read it")

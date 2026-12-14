@@ -164,6 +164,7 @@ func (c *OIDCConfig) setSessionCookie(w http.ResponseWriter, idToken *oidc.IDTok
 	// At this point, the user has been confirmed. All that's left to do is create a session.
 	sessionID := uuid.NewString()
 	sessions.SetWithTTL(sessionID, idToken.Subject, c.SessionTTL)
+	// Secure is deliberately not set: Gatus is often run over plain HTTP, where browsers would not send a Secure cookie back.
 	http.SetCookie(w, &http.Cookie{
 		Name:     cookieNameSession,
 		Value:    sessionID,
