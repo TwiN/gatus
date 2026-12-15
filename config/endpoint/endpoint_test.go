@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,51 @@ func TestHasHeader(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			if result := hasHeader(scenario.headers, scenario.lookup); result != scenario.expected {
 				t.Errorf("expected %v, got %v", scenario.expected, result)
+			}
+		})
+	}
+}
+
+func TestEndpoint_ApplyDefaultUserAgent(t *testing.T) {
+	t.Parallel()
+	scenarios := []struct {
+		name             string
+		headers          map[string]string
+		defaultUserAgent string
+		expected         map[string]string
+	}{
+		{
+			name:             "sets-default-when-headers-nil",
+			headers:          nil,
+			defaultUserAgent: "CustomDefaultAgent/1.0",
+			expected:         map[string]string{UserAgentHeader: "CustomDefaultAgent/1.0"},
+		},
+		{
+			name:             "trims-whitespace",
+			headers:          map[string]string{"Accept": "application/json"},
+			defaultUserAgent: "  CustomDefaultAgent/1.0  ",
+			expected:         map[string]string{"Accept": "application/json", UserAgentHeader: "CustomDefaultAgent/1.0"},
+		},
+		{
+			name:             "does-not-override-existing-header-case-insensitive",
+			headers:          map[string]string{"user-agent": "Custom/2.0"},
+			defaultUserAgent: "CustomDefaultAgent/1.0",
+			expected:         map[string]string{"user-agent": "Custom/2.0"},
+		},
+		{
+			name:             "ignores-empty-or-whitespace-default",
+			headers:          nil,
+			defaultUserAgent: "   ",
+			expected:         nil,
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			t.Parallel()
+			ep := &Endpoint{Headers: scenario.headers}
+			ep.ApplyDefaultUserAgent(scenario.defaultUserAgent)
+			if !reflect.DeepEqual(ep.Headers, scenario.expected) {
+				t.Fatalf("expected %#v, got %#v", scenario.expected, ep.Headers)
 			}
 		})
 	}

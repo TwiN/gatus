@@ -226,6 +226,7 @@ func (e *Endpoint) ValidateAndSetDefaults() error {
 		e.Headers = make(map[string]string)
 	}
 	// Automatically add user agent header if there isn't one specified in the endpoint configuration
+	// (including any global default applied earlier by ApplyDefaultUserAgent)
 	if !hasHeader(e.Headers, UserAgentHeader) {
 		e.Headers[UserAgentHeader] = GatusUserAgent
 	}
@@ -265,6 +266,20 @@ func (e *Endpoint) ValidateAndSetDefaults() error {
 		return err
 	}
 	return nil
+}
+
+// ApplyDefaultUserAgent sets the User-Agent header to defaultUserAgent when defaultUserAgent
+// is non-empty (after trimming whitespace) and the endpoint does not already specify a User-Agent header.
+// Must be called before ValidateAndSetDefaults so per-endpoint > global > GatusUserAgent precedence holds.
+func (e *Endpoint) ApplyDefaultUserAgent(defaultUserAgent string) {
+	defaultUserAgent = strings.TrimSpace(defaultUserAgent)
+	if defaultUserAgent == "" || hasHeader(e.Headers, UserAgentHeader) {
+		return
+	}
+	if e.Headers == nil {
+		e.Headers = make(map[string]string)
+	}
+	e.Headers[UserAgentHeader] = defaultUserAgent
 }
 
 // DisplayName returns an identifier made up of the Name and, if not empty, the Group.
