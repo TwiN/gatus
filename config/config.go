@@ -83,7 +83,8 @@ type Config struct {
 	// Defaults to DefaultConcurrency. Set to 0 for unlimited concurrency.
 	Concurrency int `yaml:"concurrency,omitempty"`
 
-	// UserAgent is the default User-Agent header applied to endpoints that do not define one
+	// UserAgent is the default User-Agent header applied to endpoints that do not define one.
+	// Empty or whitespace-only values are treated as unset and fall back to endpoint.GatusUserAgent.
 	UserAgent string `yaml:"user-agent,omitempty"`
 
 	// Security is the configuration for securing access to Gatus
@@ -488,6 +489,7 @@ func ValidateEndpointsConfig(config *Config) error {
 		} else {
 			duplicateValidationMap[endpointKey] = true
 		}
+		// Apply global User-Agent before ValidateAndSetDefaults seeds the GatusUserAgent fallback
 		ep.ApplyDefaultUserAgent(config.UserAgent)
 		if err := ep.ValidateAndSetDefaults(); err != nil {
 			return fmt.Errorf("invalid endpoint %s: %w", ep.Key(), err)
@@ -522,6 +524,7 @@ func ValidateSuitesConfig(config *Config) error {
 			return fmt.Errorf("duplicate suite name: %s", suite.Key())
 		}
 		suiteNames[suite.Name] = true
+		// Apply global User-Agent before suite.ValidateAndSetDefaults calls ep.ValidateAndSetDefaults
 		for _, ep := range suite.Endpoints {
 			ep.ApplyDefaultUserAgent(config.UserAgent)
 		}

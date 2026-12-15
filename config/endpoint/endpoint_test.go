@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -83,13 +84,8 @@ func TestEndpoint_ApplyDefaultUserAgent(t *testing.T) {
 			t.Parallel()
 			ep := &Endpoint{Headers: scenario.headers}
 			ep.ApplyDefaultUserAgent(scenario.defaultUserAgent)
-			if len(ep.Headers) != len(scenario.expected) {
-				t.Fatalf("expected %v, got %v", scenario.expected, ep.Headers)
-			}
-			for k, v := range scenario.expected {
-				if ep.Headers[k] != v {
-					t.Errorf("expected header %s=%q, got %q", k, v, ep.Headers[k])
-				}
+			if !reflect.DeepEqual(ep.Headers, scenario.expected) {
+				t.Fatalf("expected %#v, got %#v", scenario.expected, ep.Headers)
 			}
 		})
 	}
