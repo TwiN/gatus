@@ -46,6 +46,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/slack"
 	"github.com/TwiN/gatus/v5/alerting/provider/splunk"
 	"github.com/TwiN/gatus/v5/alerting/provider/squadcast"
+	"github.com/TwiN/gatus/v5/alerting/provider/teampager"
 	"github.com/TwiN/gatus/v5/alerting/provider/teams"
 	"github.com/TwiN/gatus/v5/alerting/provider/teamsworkflows"
 	"github.com/TwiN/gatus/v5/alerting/provider/telegram"
@@ -2043,6 +2044,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		Splunk:                &splunk.AlertProvider{},
 		Squadcast:             &squadcast.AlertProvider{},
 		Telegram:              &telegram.AlertProvider{},
+		TeamPager:             &teampager.AlertProvider{},
 		Teams:                 &teams.AlertProvider{},
 		TeamsWorkflows:        &teamsworkflows.AlertProvider{},
 		Twilio:                &twilio.AlertProvider{},
@@ -2090,6 +2092,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		{alertType: alert.TypeSplunk, expected: alertingConfig.Splunk},
 		{alertType: alert.TypeSquadcast, expected: alertingConfig.Squadcast},
 		{alertType: alert.TypeTelegram, expected: alertingConfig.Telegram},
+		{alertType: alert.TypeTeamPager, expected: alertingConfig.TeamPager},
 		{alertType: alert.TypeTeams, expected: alertingConfig.Teams},
 		{alertType: alert.TypeTeamsWorkflows, expected: alertingConfig.TeamsWorkflows},
 		{alertType: alert.TypeTwilio, expected: alertingConfig.Twilio},

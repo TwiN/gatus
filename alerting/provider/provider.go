@@ -37,6 +37,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/slack"
 	"github.com/TwiN/gatus/v5/alerting/provider/splunk"
 	"github.com/TwiN/gatus/v5/alerting/provider/squadcast"
+	"github.com/TwiN/gatus/v5/alerting/provider/teampager"
 	"github.com/TwiN/gatus/v5/alerting/provider/teams"
 	"github.com/TwiN/gatus/v5/alerting/provider/teamsworkflows"
 	"github.com/TwiN/gatus/v5/alerting/provider/telegram"
@@ -129,6 +130,7 @@ var (
 	_ AlertProvider = (*slack.AlertProvider)(nil)
 	_ AlertProvider = (*splunk.AlertProvider)(nil)
 	_ AlertProvider = (*squadcast.AlertProvider)(nil)
+	_ AlertProvider = (*teampager.AlertProvider)(nil)
 	_ AlertProvider = (*teams.AlertProvider)(nil)
 	_ AlertProvider = (*teamsworkflows.AlertProvider)(nil)
 	_ AlertProvider = (*telegram.AlertProvider)(nil)
@@ -173,6 +175,7 @@ var (
 	_ Config[slack.Config]          = (*slack.Config)(nil)
 	_ Config[splunk.Config]         = (*splunk.Config)(nil)
 	_ Config[squadcast.Config]      = (*squadcast.Config)(nil)
+	_ Config[teampager.Config]      = (*teampager.Config)(nil)
 	_ Config[teams.Config]          = (*teams.Config)(nil)
 	_ Config[teamsworkflows.Config] = (*teamsworkflows.Config)(nil)
 	_ Config[telegram.Config]       = (*telegram.Config)(nil)
