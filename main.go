@@ -10,6 +10,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/config"
 	"github.com/TwiN/gatus/v5/config/endpoint"
+	"github.com/TwiN/gatus/v5/config/maintenance"
 	"github.com/TwiN/gatus/v5/controller"
 	"github.com/TwiN/gatus/v5/metrics"
 	"github.com/TwiN/gatus/v5/storage/store"
@@ -144,16 +145,16 @@ func initializeStorage(cfg *config.Config) {
 	// The lookup itself is bounded by each endpoint's largest alert threshold (see restoreNumberOfEvaluationsInARow),
 	// so this doesn't scale with the potentially much larger cfg.Storage.MaximumNumberOfResults.
 	for _, ep := range cfg.Endpoints {
-		restoreNumberOfEvaluationsInARow(ep, cfg.Storage.MaximumNumberOfResults)
+		restoreNumberOfEvaluationsInARow(ep, cfg.Maintenance, cfg.Storage.MaximumNumberOfResults)
 	}
 	for _, ee := range cfg.ExternalEndpoints {
 		convertedEndpoint := ee.ToEndpoint()
-		restoreNumberOfEvaluationsInARow(convertedEndpoint, cfg.Storage.MaximumNumberOfResults)
+		restoreNumberOfEvaluationsInARow(convertedEndpoint, cfg.Maintenance, cfg.Storage.MaximumNumberOfResults)
 		ee.NumberOfFailuresInARow, ee.NumberOfSuccessesInARow = convertedEndpoint.NumberOfFailuresInARow, convertedEndpoint.NumberOfSuccessesInARow
 	}
 	for _, suite := range cfg.Suites {
 		for _, ep := range suite.Endpoints {
-			restoreNumberOfEvaluationsInARow(ep, cfg.Storage.MaximumNumberOfResults)
+			restoreNumberOfEvaluationsInARow(ep, cfg.Maintenance, cfg.Storage.MaximumNumberOfResults)
 		}
 	}
 	// Clean up the triggered alerts from the storage provider and load valid triggered endpoint alerts
@@ -242,38 +243,82 @@ func initializeStorage(cfg *config.Config) {
 // threshold to survive a configuration reload or a restart when a persistent storage provider (e.g. sqlite/postgres)
 // is used. It's a no-op for endpoints without any persisted history yet.
 //
+// Results recorded while a maintenance window (global or endpoint-level) was active are ignored: the watchdog
+// persists them but skips alert handling, so the in-memory counters never counted them. Counting them here would
+// make an alert fire (or resolve) earlier than it would have without the reload. Whether a result was recorded
+// during a maintenance window is not persisted, so it is derived from the result's timestamp and the current
+// maintenance configuration; if a window was changed in between, a result may be misclassified.
+//
 // Only one of the two counters is set, matching the outcome of the most recent result: the watchdog itself never
 // lets both be non-zero at the same time (every evaluation resets the counter of the opposite outcome to 0, see
 // handleAlertsToTrigger/handleAlertsToResolve in watchdog/alerting.go), and ep starts out zero-valued either way.
-func restoreNumberOfEvaluationsInARow(ep *endpoint.Endpoint, maximumNumberOfResults int) {
-	// We only ever need to look as far back as the largest threshold configured on the endpoint's alerts: beyond
-	// that, the exact streak length no longer changes any alerting decision. This keeps the lookup bounded even if
-	// MaximumNumberOfResults is configured very high, instead of always walking the full persisted history.
-	window := largestAlertThreshold(ep.Alerts)
-	if window > maximumNumberOfResults {
-		window = maximumNumberOfResults
+func restoreNumberOfEvaluationsInARow(ep *endpoint.Endpoint, globalMaintenance *maintenance.Config, maximumNumberOfResults int) {
+	// We only ever need to count as far back as the largest threshold configured on the endpoint's alerts: beyond
+	// that, the exact streak length no longer changes any alerting decision. Results are fetched one page of that
+	// size at a time, newest first, so the lookup stays bounded even if MaximumNumberOfResults is configured very
+	// high. More than one page is only read when results were skipped because of maintenance windows.
+	pageSize := largestAlertThreshold(ep.Alerts)
+	if pageSize > maximumNumberOfResults {
+		pageSize = maximumNumberOfResults
 	}
-	endpointStatus, err := store.Get().GetEndpointStatusByKey(ep.Key(), paging.NewEndpointStatusParams().WithResults(1, window))
-	if err != nil {
-		if err != common.ErrEndpointNotFound {
-			logr.Errorf("[main.restoreNumberOfEvaluationsInARow] Failed to get endpoint status for endpoint with key=%s: %s", ep.Key(), err.Error())
-		}
+	if pageSize < 1 {
 		return
 	}
-	results := endpointStatus.Results
-	if len(results) == 0 {
-		return
-	}
-	streakOutcome := results[len(results)-1].Success
+	maximumNumberOfPages := (maximumNumberOfResults + pageSize - 1) / pageSize
+	var streakOutcome bool
 	numberInARow := 0
-	for i := len(results) - 1; i >= 0 && results[i].Success == streakOutcome; i-- {
-		numberInARow++
+	streakEnded := false
+	for page := 1; page <= maximumNumberOfPages && !streakEnded && numberInARow < largestAlertThreshold(ep.Alerts); page++ {
+		endpointStatus, err := store.Get().GetEndpointStatusByKey(ep.Key(), paging.NewEndpointStatusParams().WithResults(page, pageSize))
+		if err != nil {
+			if err != common.ErrEndpointNotFound {
+				logr.Errorf("[main.restoreNumberOfEvaluationsInARow] Failed to get endpoint status for endpoint with key=%s: %s", ep.Key(), err.Error())
+			}
+			break
+		}
+		results := endpointStatus.Results
+		if len(results) == 0 {
+			break
+		}
+		for i := len(results) - 1; i >= 0; i-- {
+			if isUnderMaintenanceAt(ep, globalMaintenance, results[i].Timestamp) {
+				continue
+			}
+			if numberInARow == 0 {
+				streakOutcome = results[i].Success
+			} else if results[i].Success != streakOutcome {
+				streakEnded = true
+				break
+			}
+			numberInARow++
+		}
+		if len(results) < pageSize {
+			// Reached the oldest persisted result
+			break
+		}
+	}
+	if numberInARow == 0 {
+		return
 	}
 	if streakOutcome {
 		ep.NumberOfSuccessesInARow = numberInARow
 	} else {
 		ep.NumberOfFailuresInARow = numberInARow
 	}
+}
+
+// isUnderMaintenanceAt returns whether alert handling would have been skipped by the watchdog for a result recorded
+// at the given time, i.e. whether the global maintenance window or any of the endpoint's own windows covered it.
+func isUnderMaintenanceAt(ep *endpoint.Endpoint, globalMaintenance *maintenance.Config, t time.Time) bool {
+	if globalMaintenance != nil && globalMaintenance.IsUnderMaintenanceAt(t) {
+		return true
+	}
+	for _, maintenanceWindow := range ep.MaintenanceWindows {
+		if maintenanceWindow.IsUnderMaintenanceAt(t) {
+			return true
+		}
+	}
+	return false
 }
 
 // largestAlertThreshold returns the largest FailureThreshold/SuccessThreshold configured across the given alerts,
