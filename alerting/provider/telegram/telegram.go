@@ -133,6 +133,10 @@ func redactTokenFromError(err error, token string) error {
 	return err
 }
 
+// maxErrorsLength is the maximum length in bytes of the errors in a message, which keeps the message
+// well below Telegram's limit of 4096 characters
+const maxErrorsLength = 1500
+
 type Body struct {
 	ChatID    string `json:"chat_id"`
 	Text      string `json:"text"`
@@ -161,6 +165,12 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 			formattedConditionResults += fmt.Sprintf("%s - `%s`\n", prefix, conditionResult.Condition)
 		}
 	}
+	if !resolved && len(result.Errors) > 0 {
+		if len(formattedConditionResults) == 0 {
+			formattedConditionResults = "\n"
+		}
+		formattedConditionResults += "*Errors*\n```\n" + formatErrors(result.Errors) + "\n```\n"
+	}
 	var text string
 	if len(alert.GetDescription()) > 0 {
 		text = fmt.Sprintf("⛑ *Gatus* \n%s \n*Description* \n%s  \n%s", message, alert.GetDescription(), formattedConditionResults)
@@ -174,6 +184,20 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 		TopicID:   cfg.TopicID,
 	})
 	return bodyAsJSON
+}
+
+// formatErrors joins the errors into text that is safe to put in a pre block.
+//
+// The provider always sends parse_mode MARKDOWN (Telegram's legacy Markdown). Inside a pre block,
+// characters such as _, * and [ are literal and only a backtick can end the block. Legacy Markdown has
+// no way to escape a backtick there, so every backtick is replaced with a single quote.
+func formatErrors(errs []string) string {
+	formattedErrors := strings.ReplaceAll(strings.Join(errs, "\n"), "`", "'")
+	if len(formattedErrors) > maxErrorsLength {
+		// The cut may split a multi-byte character, ToValidUTF8 drops the incomplete rest
+		formattedErrors = strings.ToValidUTF8(formattedErrors[:maxErrorsLength], "") + "…"
+	}
+	return formattedErrors
 }
 
 // GetDefaultAlert returns the provider's default alert configuration
