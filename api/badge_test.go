@@ -1,18 +1,24 @@
 package api
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/xml"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/TwiN/gatus/v5/client"
 	"github.com/TwiN/gatus/v5/config"
 	"github.com/TwiN/gatus/v5/config/endpoint"
 	"github.com/TwiN/gatus/v5/config/endpoint/ui"
 	"github.com/TwiN/gatus/v5/storage/store"
+	"github.com/TwiN/gatus/v5/test"
 	"github.com/TwiN/gatus/v5/watchdog"
 )
 
@@ -62,6 +68,103 @@ func TestCertificateExpirationBadge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCertificateExpirationBadgeAfterSlowCheck(t *testing.T) {
+	defer store.Get().Clear()
+	const headerDelay = 100 * time.Millisecond
+	const bodyDelay = 3 * time.Second
+	router := New(&config.Config{}).Router()
+	router.Server().NoDefaultDate = true // Keep the process-wide Date ticker out of synctest.
+	for _, tc := range []struct {
+		name       string
+		validity   time.Duration
+		badgeDelay time.Duration
+		value      string
+		color      string
+	}{
+		{"expires after check", 32 * time.Second, 30 * time.Second, "expired", badgeColorHexVeryBad},
+		{"under seven days", 7*24*time.Hour + 2*time.Second, 0, "6d", badgeColorHexVeryBad},
+		{"expires at completion", bodyDelay, 0, "expired", badgeColorHexVeryBad},
+		{"no certificate", 0, 0, "unknown", badgeColorHexUnknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				ep := &endpoint.Endpoint{
+					Name:       tc.name,
+					URL:        "https://example.org/health",
+					Conditions: []endpoint.Condition{"[BODY] == ok"},
+					UIConfig:   ui.GetDefaultConfig(),
+				}
+				if tc.validity == 0 {
+					ep.URL = "http://example.org/health"
+				} else {
+					ep.Conditions = append(ep.Conditions, "[CERTIFICATE_EXPIRATION] > 1s")
+				}
+				client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(*http.Request) *http.Response {
+					time.Sleep(headerDelay)
+					response := &http.Response{
+						StatusCode: http.StatusOK,
+						Body:       io.NopCloser(&delayedBadgeBody{Reader: strings.NewReader("ok"), delay: bodyDelay}),
+					}
+					if tc.validity != 0 {
+						response.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{{NotAfter: time.Now().Add(tc.validity)}}}
+					}
+					return response
+				})})
+				defer client.InjectHTTPClient(nil)
+
+				start := time.Now()
+				result := ep.EvaluateHealth()
+				if !result.Success {
+					t.Fatalf("check failed: errors %v, conditions %+v", result.Errors, result.ConditionResults)
+				}
+				if result.Duration != headerDelay || !result.Timestamp.Equal(start.Add(headerDelay+bodyDelay)) {
+					t.Errorf("expected %v response time and %v check time, got %v and %v", headerDelay, headerDelay+bodyDelay, result.Duration, result.Timestamp.Sub(start))
+				}
+				if err := store.Get().InsertEndpointResult(ep, result); err != nil {
+					t.Fatal(err)
+				}
+
+				time.Sleep(tc.badgeDelay)
+				path := "/api/v1/endpoints/" + ep.Key() + "/certificate-expiration/badge.svg"
+				response, err := router.Test(httptest.NewRequest(http.MethodGet, path, nil))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer response.Body.Close()
+				if response.StatusCode != http.StatusOK {
+					t.Fatalf("expected HTTP 200, got %d", response.StatusCode)
+				}
+				var svg struct {
+					Text  []string `xml:"g>text"`
+					Paths []struct {
+						Fill string `xml:"fill,attr"`
+					} `xml:"g>path"`
+				}
+				if err := xml.NewDecoder(response.Body).Decode(&svg); err != nil {
+					t.Fatal(err)
+				}
+				if len(svg.Text) != 4 || strings.TrimSpace(svg.Text[3]) != tc.value {
+					t.Errorf("expected badge value %q, got text %q", tc.value, svg.Text)
+				}
+				if len(svg.Paths) != 3 || svg.Paths[1].Fill != tc.color {
+					t.Errorf("expected badge color %q, got paths %+v", tc.color, svg.Paths)
+				}
+			})
+		})
+	}
+}
+
+type delayedBadgeBody struct {
+	io.Reader
+	delay time.Duration
+}
+
+func (b *delayedBadgeBody) Read(p []byte) (int, error) {
+	time.Sleep(b.delay)
+	b.delay = 0
+	return b.Reader.Read(p)
 }
 
 func TestCertificateExpirationBadgeValue(t *testing.T) {
