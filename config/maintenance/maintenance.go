@@ -98,10 +98,17 @@ func (c *Config) ValidateAndSetDefaults() error {
 
 // IsUnderMaintenance checks whether the endpoints that Gatus monitors are within the configured maintenance window
 func (c *Config) IsUnderMaintenance() bool {
+	return c.IsUnderMaintenanceAt(time.Now())
+}
+
+// IsUnderMaintenanceAt checks whether the given point in time falls within the configured maintenance window.
+//
+// This is what allows past results to be classified retroactively, e.g. to tell whether the watchdog skipped
+// alerting for a result that was persisted while a maintenance window was active.
+func (c *Config) IsUnderMaintenanceAt(now time.Time) bool {
 	if !c.IsEnabled() {
 		return false
 	}
-	now := time.Now()
 	if c.timezoneLocation != nil {
 		now = now.In(c.timezoneLocation)
 	}
