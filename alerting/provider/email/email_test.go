@@ -1,9 +1,27 @@
 package email
 
 import (
+	"bytes"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"mime"
+	"mime/quotedprintable"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/mail"
+	"net/textproto"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
+	"github.com/TwiN/gatus/v5/client"
 	"github.com/TwiN/gatus/v5/config/endpoint"
 )
 
@@ -298,5 +316,204 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 				t.Errorf("unexpected error: %s", err)
 			}
 		})
+	}
+}
+
+func TestAlertProvider_SendSMTP(t *testing.T) {
+	t.Parallel()
+
+	tlsFixture := httptest.NewTLSServer(http.NotFoundHandler())
+	serverTLS := tlsFixture.TLS.Clone()
+	tlsFixture.Close()
+
+	for _, test := range []struct {
+		name              string
+		password          string
+		startTLS          bool
+		rejectCertificate bool
+		failQuit          bool
+		dropFirstMail     bool
+		wantHELO          string
+		wantAuth          string
+	}{
+		{name: "relay", wantHELO: "example.test"},
+		{name: "accepted DATA with failed QUIT", failQuit: true, wantHELO: "example.test"},
+		{name: "MAIL FROM disconnect", password: "test-password", dropFirstMail: true, wantHELO: "localhost"},
+		{name: "untrusted STARTTLS certificate", startTLS: true, rejectCertificate: true},
+		{name: "credentials with no AUTH extension", password: "test-password", wantHELO: "localhost"},
+		{name: "STARTTLS with PLAIN", password: "test-password", startTLS: true, wantHELO: "localhost", wantAuth: "\x00alerts@example.test\x00test-password"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+
+			type result struct {
+				delivery testSMTPDelivery
+				err      error
+			}
+			done := make(chan result, 1)
+			go func() {
+				var certificate *tls.Config
+				if test.startTLS {
+					certificate = serverTLS
+				}
+				if test.dropFirstMail {
+					first, err := receiveTestSMTP(listener, certificate, false, true)
+					if err != nil || first.from != "<alerts@example.test>" || len(first.data) > 0 {
+						done <- result{err: fmt.Errorf("first SMTP attempt did not stop at MAIL FROM: %v", err)}
+						return
+					}
+				}
+				delivery, err := receiveTestSMTP(listener, certificate, test.failQuit, false)
+				done <- result{delivery, err}
+			}()
+
+			provider := AlertProvider{DefaultConfig: Config{
+				From:     "alerts@example.test",
+				To:       "first@example.test, second@example.test, first@example.test",
+				Host:     "127.0.0.1",
+				Port:     listener.Addr().(*net.TCPAddr).Port,
+				Password: test.password,
+			}}
+			if test.startTLS && !test.rejectCertificate {
+				provider.DefaultConfig.ClientConfig = &client.Config{Insecure: true}
+			}
+			err = provider.Send(&endpoint.Endpoint{Name: "café"},
+				&alert.Alert{FailureThreshold: 1}, &endpoint.Result{}, false)
+			if test.rejectCertificate {
+				var certError x509.UnknownAuthorityError
+				if !errors.As(err, &certError) {
+					t.Fatalf("expected certificate rejection, got %v", err)
+				}
+				if failure := <-done; failure.err == nil || len(failure.delivery.data) != 0 {
+					t.Fatal("SMTP fixture did not reject the TLS connection")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			got := <-done
+			if got.err != nil {
+				t.Fatal(got.err)
+			}
+			if got.delivery.helo != test.wantHELO || got.delivery.auth != test.wantAuth || got.delivery.encrypted != test.startTLS {
+				t.Errorf("HELO = %q, authenticated = %t, TLS = %t", got.delivery.helo, got.delivery.auth != "", got.delivery.encrypted)
+			}
+			if got.delivery.from != "<alerts@example.test>" ||
+				!slices.Equal(got.delivery.to, []string{"<first@example.test>", "<second@example.test>"}) {
+				t.Errorf("envelope from %q to %q", got.delivery.from, got.delivery.to)
+			}
+			message, err := mail.ReadMessage(bytes.NewReader(got.delivery.data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			decodedSubject, err := new(mime.WordDecoder).DecodeHeader(message.Header.Get("Subject"))
+			if err != nil || decodedSubject != "café: Alert triggered" {
+				t.Errorf("subject = %q, error = %v", decodedSubject, err)
+			}
+			mediaType, _, err := mime.ParseMediaType(message.Header.Get("Content-Type"))
+			if err != nil || mediaType != "text/plain" {
+				t.Errorf("content type = %q, error = %v", mediaType, err)
+			}
+			body := message.Body
+			if message.Header.Get("Content-Transfer-Encoding") == "quoted-printable" {
+				body = quotedprintable.NewReader(body)
+			}
+			content, err := io.ReadAll(body)
+			if err != nil || !strings.Contains(string(content), "An alert for café has been triggered") {
+				t.Errorf("body = %q, error = %v", content, err)
+			}
+		})
+	}
+}
+
+type testSMTPDelivery struct {
+	helo      string
+	auth      string
+	from      string
+	to        []string
+	data      []byte
+	encrypted bool
+}
+
+func receiveTestSMTP(listener net.Listener, serverTLS *tls.Config, failQuit, dropOnMail bool) (delivery testSMTPDelivery, err error) {
+	connection, err := listener.Accept()
+	if err != nil {
+		return delivery, err
+	}
+	defer connection.Close()
+	if err := connection.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		return delivery, err
+	}
+	pipe := textproto.NewConn(connection)
+	if err := pipe.PrintfLine("220 fixture"); err != nil {
+		return delivery, err
+	}
+
+	for {
+		line, err := pipe.ReadLine()
+		if err != nil {
+			return delivery, err
+		}
+		response := "250 OK"
+		switch {
+		case strings.HasPrefix(line, "EHLO "):
+			delivery.helo = strings.TrimPrefix(line, "EHLO ")
+			switch {
+			case delivery.encrypted:
+				response = "250-fixture\r\n250 AUTH PLAIN"
+			case serverTLS != nil:
+				response = "250-fixture\r\n250 STARTTLS"
+			}
+		case line == "STARTTLS":
+			if err := pipe.PrintfLine("220 Ready"); err != nil {
+				return delivery, err
+			}
+			secured := tls.Server(connection, serverTLS)
+			if err := secured.Handshake(); err != nil {
+				return delivery, err
+			}
+			delivery.encrypted = true
+			pipe = textproto.NewConn(secured)
+			continue
+		case strings.HasPrefix(line, "AUTH PLAIN "):
+			auth, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(line, "AUTH PLAIN "))
+			if err != nil {
+				return delivery, err
+			}
+			delivery.auth = string(auth)
+			response = "235 Authenticated"
+		case strings.HasPrefix(line, "MAIL FROM:"):
+			delivery.from = strings.Fields(strings.TrimPrefix(line, "MAIL FROM:"))[0]
+			if dropOnMail {
+				return delivery, nil
+			}
+		case strings.HasPrefix(line, "RCPT TO:"):
+			delivery.to = append(delivery.to, strings.Fields(strings.TrimPrefix(line, "RCPT TO:"))[0])
+		case line == "DATA":
+			if err := pipe.PrintfLine("354 Send data"); err != nil {
+				return delivery, err
+			}
+			delivery.data, err = pipe.ReadDotBytes()
+			if err != nil {
+				return delivery, err
+			}
+		case line == "QUIT":
+			if failQuit {
+				return delivery, pipe.PrintfLine("500 Closing")
+			}
+			return delivery, pipe.PrintfLine("221 Bye")
+		case line == "NOOP" || line == "RSET":
+		default:
+			return delivery, fmt.Errorf("unexpected SMTP command %q", line)
+		}
+		if err := pipe.PrintfLine("%s", response); err != nil {
+			return delivery, err
+		}
 	}
 }
