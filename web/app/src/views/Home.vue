@@ -52,60 +52,18 @@
       <div v-else>
         <!-- Grouped view -->
         <div v-if="groupByGroup" class="space-y-6">
-          <div v-for="(items, group) in combinedGroups" :key="group" class="endpoint-group border rounded-lg overflow-hidden">
-            <!-- Group Header -->
-            <div 
-              @click="toggleGroupCollapse(group)"
-              class="endpoint-group-header flex items-center justify-between p-4 bg-card border-b cursor-pointer hover:bg-accent/50 transition-colors"
-            >
-              <div class="flex items-center gap-3">
-                <ChevronDown v-if="uncollapsedGroups.has(group)" class="h-5 w-5 text-muted-foreground" />
-                <ChevronUp v-else class="h-5 w-5 text-muted-foreground" />
-                <h2 class="text-xl font-semibold text-foreground">{{ group }}</h2>
-              </div>
-              <div class="flex items-center gap-2">
-                <span v-if="calculateUnhealthyCount(items.endpoints) + calculateFailingSuitesCount(items.suites) > 0" 
-                      class="bg-red-600 text-white px-2 py-1 rounded-full text-sm font-medium">
-                  {{ calculateUnhealthyCount(items.endpoints) + calculateFailingSuitesCount(items.suites) }}
-                </span>
-                <CheckCircle v-else class="h-6 w-6 text-green-600" />
-              </div>
-            </div>
-            
-            <!-- Group Content -->
-            <div v-if="uncollapsedGroups.has(group)" class="endpoint-group-content p-4">
-              <!-- Suites Section -->
-              <div v-if="items.suites.length > 0" class="mb-4">
-                <h3 class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">Suites</h3>
-                <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-                  <SuiteCard
-                    v-for="suite in items.suites"
-                    :key="suite.key"
-                    :suite="suite"
-                    :maxResults="resultPageSize"
-                    @showTooltip="showTooltip"
-                  />
-                </div>
-              </div>
-              
-              <!-- Endpoints Section -->
-              <div v-if="items.endpoints.length > 0">
-                <h3 v-if="items.suites.length > 0" class="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">Endpoints</h3>
-                <div class="grid gap-3 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3">
-                  <EndpointCard
-                    v-for="endpoint in items.endpoints"
-                    :key="endpoint.key"
-                    :endpoint="endpoint"
-                    :maxResults="resultPageSize"
-                    :showAverageResponseTime="showAverageResponseTime"
-                    @showTooltip="showTooltip"
-                  />
-                </div>
-              </div>
-            </div>
-          </div>
+          <GroupNode
+            v-for="node in groupTree"
+            :key="node.path"
+            :node="node"
+            :uncollapsedGroups="uncollapsedGroups"
+            :maxResults="resultPageSize"
+            :showAverageResponseTime="showAverageResponseTime"
+            @toggle="toggleGroupCollapse"
+            @showTooltip="showTooltip"
+          />
         </div>
-        
+
         <!-- Regular view -->
         <div v-else>
           <!-- Suites Section -->
@@ -183,15 +141,17 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import { Activity, Timer, RefreshCw, AlertCircle, ChevronLeft, ChevronRight, ChevronDown, ChevronUp, CheckCircle } from 'lucide-vue-next'
+import { Activity, Timer, RefreshCw, AlertCircle, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
 import EndpointCard from '@/components/EndpointCard.vue'
 import SuiteCard from '@/components/SuiteCard.vue'
+import GroupNode from '@/components/GroupNode.vue'
 import SearchBar from '@/components/SearchBar.vue'
 import Settings from '@/components/Settings.vue'
 import Loading from '@/components/Loading.vue'
 import AnnouncementBanner from '@/components/AnnouncementBanner.vue'
 import PastAnnouncements from '@/components/PastAnnouncements.vue'
+import { buildGroupTree, getGroupSeparator } from '@/utils/groups'
 
 const props = defineProps({
   announcements: {
@@ -345,44 +305,11 @@ const groupedEndpoints = computed(() => {
   return result
 })
 
-const combinedGroups = computed(() => {
+const groupTree = computed(() => {
   if (!groupByGroup.value) {
-    return null
+    return []
   }
-  
-  const combined = {}
-  
-  // Add endpoints
-  filteredEndpoints.value.forEach(endpoint => {
-    const group = endpoint.group || 'No Group'
-    if (!combined[group]) {
-      combined[group] = { endpoints: [], suites: [] }
-    }
-    combined[group].endpoints.push(endpoint)
-  })
-  
-  // Add suites
-  filteredSuites.value.forEach(suite => {
-    const group = suite.group || 'No Group'
-    if (!combined[group]) {
-      combined[group] = { endpoints: [], suites: [] }
-    }
-    combined[group].suites.push(suite)
-  })
-  
-  // Sort groups alphabetically, with 'No Group' at the end
-  const sortedGroups = Object.keys(combined).sort((a, b) => {
-    if (a === 'No Group') return 1
-    if (b === 'No Group') return -1
-    return a.localeCompare(b)
-  })
-  
-  const result = {}
-  sortedGroups.forEach(group => {
-    result[group] = combined[group]
-  })
-  
-  return result
+  return buildGroupTree(filteredEndpoints.value, filteredSuites.value, getGroupSeparator())
 })
 
 const paginatedEndpoints = computed(() => {
@@ -488,21 +415,6 @@ const toggleShowAverageResponseTime = () => {
 
 const showTooltip = (result, event, action = 'hover') => {
   emit('showTooltip', result, event, action)
-}
-
-const calculateUnhealthyCount = (endpoints) => {
-  return endpoints.filter(endpoint => {
-    if (!endpoint.results || endpoint.results.length === 0) return false
-    const latestResult = endpoint.results[endpoint.results.length - 1]
-    return !latestResult.success
-  }).length
-}
-
-const calculateFailingSuitesCount = (suites) => {
-  return suites.filter(suite => {
-    if (!suite.results || suite.results.length === 0) return false
-    return !suite.results[suite.results.length - 1].success
-  }).length
 }
 
 const toggleGroupCollapse = (groupName) => {

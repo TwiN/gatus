@@ -299,3 +299,36 @@ func TestConfig_ValidateAndSetDefaults_DefaultFilterBy(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_ValidateAndSetDefaults_GroupSeparator(t *testing.T) {
+	scenarios := []struct {
+		Name           string
+		GroupSeparator string
+		ExpectedError  error
+		ExpectedValue  string
+	}{
+		{Name: "Empty", GroupSeparator: "", ExpectedValue: defaultGroupSeparator},
+		{Name: "Slash", GroupSeparator: "/", ExpectedValue: "/"},
+		{Name: "MultiCharacter", GroupSeparator: "::", ExpectedValue: "::"},
+		{Name: "SurroundingWhitespaceTrimmed", GroupSeparator: " > ", ExpectedValue: ">"},
+		{Name: "OnlyWhitespace", GroupSeparator: "   ", ExpectedError: ErrInvalidGroupSeparator, ExpectedValue: ""},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			cfg := &Config{GroupSeparator: scenario.GroupSeparator}
+			err := cfg.ValidateAndSetDefaults()
+			if !errors.Is(err, scenario.ExpectedError) {
+				t.Errorf("expected error %v, got %v", scenario.ExpectedError, err)
+			}
+			if cfg.GroupSeparator != scenario.ExpectedValue {
+				t.Errorf("expected GroupSeparator to be %q, got %q", scenario.ExpectedValue, cfg.GroupSeparator)
+			}
+		})
+	}
+}
+
+func TestGetDefaultConfig_GroupSeparatorDisabled(t *testing.T) {
+	if GetDefaultConfig().GroupSeparator != "" {
+		t.Error("expected group separator to be disabled by default")
+	}
+}

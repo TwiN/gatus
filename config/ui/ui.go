@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"html/template"
+	"strings"
 
 	"github.com/TwiN/gatus/v5/storage"
 	static "github.com/TwiN/gatus/v5/web"
@@ -24,6 +25,7 @@ const (
 	defaultSortBy               = "name"
 	defaultFilterBy             = "none"
 	defaultLoginSubtitle        = "System Monitoring Dashboard"
+	defaultGroupSeparator       = ""
 )
 
 var (
@@ -32,6 +34,7 @@ var (
 	ErrButtonValidationFailed = errors.New("invalid button configuration: missing required name or link")
 	ErrInvalidDefaultSortBy   = errors.New("invalid default-sort-by value: must be 'name', 'group', or 'health'")
 	ErrInvalidDefaultFilterBy = errors.New("invalid default-filter-by value: must be 'none', 'failing', or 'unstable'")
+	ErrInvalidGroupSeparator  = errors.New("invalid group-separator value: must not be only whitespace")
 )
 
 // Config is the configuration for the UI of Gatus
@@ -50,6 +53,7 @@ type Config struct {
 	DefaultSortBy           string   `yaml:"default-sort-by,omitempty"`        // DefaultSortBy is the default sort option ('name', 'group', 'health')
 	DefaultFilterBy         string   `yaml:"default-filter-by,omitempty"`      // DefaultFilterBy is the default filter option ('none', 'failing', 'unstable')
 	LoginSubtitle           string   `yaml:"login-subtitle,omitempty"`         // LoginSubtitle is the subtitle displayed on the OIDC login page
+	GroupSeparator          string   `yaml:"group-separator,omitempty"`        // GroupSeparator splits a group into a path of nested groups in the dashboard (disabled when empty)
 	//////////////////////////////////////////////
 	// Non-configurable - used for UI rendering //
 	//////////////////////////////////////////////
@@ -98,6 +102,7 @@ func GetDefaultConfig() *Config {
 		DefaultSortBy:          defaultSortBy,
 		DefaultFilterBy:        defaultFilterBy,
 		LoginSubtitle:          defaultLoginSubtitle,
+		GroupSeparator:         defaultGroupSeparator,
 		MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
 		Favicon: Favicon{
 			Default:   defaultFavicon,
@@ -148,6 +153,12 @@ func (cfg *Config) ValidateAndSetDefaults() error {
 	}
 	if len(cfg.LoginSubtitle) == 0 {
 		cfg.LoginSubtitle = defaultLoginSubtitle
+	}
+	if len(cfg.GroupSeparator) > 0 {
+		cfg.GroupSeparator = strings.TrimSpace(cfg.GroupSeparator)
+		if len(cfg.GroupSeparator) == 0 {
+			return ErrInvalidGroupSeparator
+		}
 	}
 	if len(cfg.Favicon.Default) == 0 {
 		cfg.Favicon.Default = defaultFavicon
