@@ -106,7 +106,8 @@ func (c *Config) IsUnderMaintenance() bool {
 		now = now.In(c.timezoneLocation)
 	}
 	adjustedDate := now.Day()
-	if now.Hour() < int(c.durationToStartFromMidnight.Hours()) {
+	timeSinceMidnight := time.Duration(now.Hour())*time.Hour + time.Duration(now.Minute())*time.Minute
+	if timeSinceMidnight < c.durationToStartFromMidnight {
 		// if time in maintenance window is later than now, treat it as yesterday
 		adjustedDate--
 	}
