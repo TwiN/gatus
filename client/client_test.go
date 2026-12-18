@@ -825,3 +825,28 @@ func TestCheckSSHBanner(t *testing.T) {
 		}
 	})
 }
+
+func TestCheckSSHIdentification(t *testing.T) {
+	t.Parallel()
+	scenarios := []struct {
+		name        string
+		banner      string
+		expectError bool
+	}{
+		{name: "valid-banner", banner: "SSH-2.0-OpenSSH_9.6\r\n"},
+		{name: "valid-banner-without-newline", banner: "SSH-2.0-OpenSSH_9.6"},
+		{name: "lines-before-identification", banner: "Welcome\r\nAuthorized use only\r\nSSH-2.0-OpenSSH_9.6\r\n"},
+		{name: "http-response", banner: "HTTP/1.1 400 Bad Request\r\n", expectError: true},
+		{name: "arbitrary-data", banner: "hello", expectError: true},
+		{name: "too-short", banner: "SS", expectError: true},
+		{name: "empty", banner: "", expectError: true},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			err := checkSSHIdentification(strings.NewReader(scenario.banner))
+			if (err != nil) != scenario.expectError {
+				t.Errorf("expected error=%v, got: %v", scenario.expectError, err)
+			}
+		})
+	}
+}
