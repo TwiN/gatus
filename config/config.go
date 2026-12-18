@@ -125,6 +125,7 @@ type Config struct {
 
 	configPath      string    // path to the file or directory from which config was loaded
 	lastFileModTime time.Time // last modification time
+	configFiles     []string  // config files found in configPath when it is a directory, used to detect removed files
 }
 
 // GetUniqueExtraMetricLabels returns a slice of unique metric labels from all enabled endpoints
@@ -184,7 +185,11 @@ func (config *Config) HasLoadedConfigurationBeenModified() bool {
 			}
 			return nil
 		})
-		return errors.Is(err, errEarlyReturn)
+		if errors.Is(err, errEarlyReturn) {
+			return true
+		}
+		// A file that was removed (or added with an older modification time) doesn't change any mod time
+		return !slices.Equal(config.configFiles, listConfigFiles(config.configPath))
 	}
 	return !fileInfo.ModTime().IsZero() && config.lastFileModTime.Unix() < fileInfo.ModTime().Unix()
 }
@@ -192,6 +197,21 @@ func (config *Config) HasLoadedConfigurationBeenModified() bool {
 // UpdateLastFileModTime refreshes Config.lastFileModTime
 func (config *Config) UpdateLastFileModTime() {
 	config.lastFileModTime = time.Now()
+	config.configFiles = listConfigFiles(config.configPath)
+}
+
+// listConfigFiles returns the sorted list of config files in the directory at path, or nil if path isn't a directory
+func listConfigFiles(path string) []string {
+	if fileInfo, err := os.Stat(path); err != nil || !fileInfo.IsDir() {
+		return nil
+	}
+	var files []string
+	_ = walkConfigDir(path, func(path string, d fs.DirEntry, err error) error {
+		files = append(files, path)
+		return nil
+	})
+	sort.Strings(files)
+	return files
 }
 
 // LoadConfiguration loads the full configuration composed of the main configuration file
