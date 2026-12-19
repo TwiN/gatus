@@ -25,6 +25,26 @@ func TestOIDCConfig_ValidateAndSetDefaults(t *testing.T) {
 	if c.SessionTTL != DefaultOIDCSessionTTL {
 		t.Error("expected SessionTTL to be set to DefaultOIDCSessionTTL")
 	}
+	if c.Name != DefaultOIDCName {
+		t.Error("expected Name to be set to DefaultOIDCName")
+	}
+}
+
+func TestOIDCConfig_ValidateAndSetDefaultsWithCustomName(t *testing.T) {
+	c := &OIDCConfig{
+		Name:         "SSO",
+		IssuerURL:    "https://sso.gatus.io/",
+		RedirectURL:  "http://localhost:80/authorization-code/callback",
+		ClientID:     "client-id",
+		ClientSecret: "client-secret",
+		Scopes:       []string{"openid"},
+	}
+	if !c.ValidateAndSetDefaults() {
+		t.Error("OIDCConfig should be valid")
+	}
+	if c.Name != "SSO" {
+		t.Errorf("expected Name to remain 'SSO', but was '%s'", c.Name)
+	}
 }
 
 func TestOIDCConfig_callbackHandler(t *testing.T) {

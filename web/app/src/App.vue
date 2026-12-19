@@ -141,7 +141,7 @@
             <Loading v-if="isOidcLoading" size="xs" />
             <template v-else>
               <LogIn class="mr-2 h-4 w-4" />
-              Login with OIDC
+              Login with {{ oidcName }}
             </template>
           </a>
         </CardContent>
@@ -194,6 +194,10 @@ const buttons = computed(() => {
 
 const loginSubtitle = computed(() => {
   return window.config && window.config.loginSubtitle && window.config.loginSubtitle !== '{{ .UI.LoginSubtitle }}' ? window.config.loginSubtitle : "System Monitoring Dashboard"
+})
+
+const oidcName = computed(() => {
+  return config.value && config.value.oidcName ? config.value.oidcName : 'OIDC'
 })
 
 // Methods
