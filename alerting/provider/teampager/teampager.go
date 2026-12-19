@@ -17,7 +17,7 @@ import (
 
 var (
 	ErrWebhookURLNotSet       = errors.New("webhook-url not set")
-	ErrInvalidWebhookURL      = errors.New("webhook-url must be an absolute http(s) URL")
+	ErrInvalidWebhookURL      = errors.New("webhook-url must be an absolute https URL")
 	ErrWebhookKeyNotSet       = errors.New("webhook-key not set")
 	ErrDuplicateGroupOverride = errors.New("duplicate group override")
 )
@@ -31,7 +31,7 @@ func (cfg *Config) Validate() error {
 	if len(cfg.WebhookURL) == 0 {
 		return ErrWebhookURLNotSet
 	}
-	if parsedURL, err := url.Parse(cfg.WebhookURL); err != nil || (parsedURL.Scheme != "https" && parsedURL.Scheme != "http") || len(parsedURL.Host) == 0 {
+	if parsedURL, err := url.Parse(cfg.WebhookURL); err != nil || parsedURL.Scheme != "https" || len(parsedURL.Host) == 0 {
 		return ErrInvalidWebhookURL
 	}
 	if len(cfg.WebhookKey) == 0 {
@@ -75,6 +75,12 @@ func (provider *AlertProvider) Validate() error {
 				return ErrDuplicateGroupOverride
 			}
 			registeredGroups[override.Group] = true
+			// An override may only set some fields, so validate it merged with the default configuration
+			cfg := provider.DefaultConfig
+			cfg.Merge(&override.Config)
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
 		}
 	}
 	return provider.DefaultConfig.Validate()

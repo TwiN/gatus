@@ -2347,7 +2347,7 @@ Gatus sends one page per endpoint while it is failing. When `send-on-resolved` i
 | Parameter                              | Description                                                                                                         | Default       |
 |:---------------------------------------|:--------------------------------------------------------------------------------------------------------------------|:--------------|
 | `alerting.teampager`                   | Configuration for alerts of type `teampager`                                                                        | `{}`          |
-| `alerting.teampager.webhook-url`       | TeamPager webhook URL, from **Organization > Integrations**. It may include `?scheduleId=` to page a specific board | Required `""` |
+| `alerting.teampager.webhook-url`       | TeamPager webhook URL (`https://`), from **Organization > Integrations**. It may include `?scheduleId=` to page a specific board | Required `""` |
 | `alerting.teampager.webhook-key`       | TeamPager webhook secret (`tpwh_...`), sent in the `X-Webhook-Key` header                                           | Required `""` |
 | `alerting.teampager.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)                          | N/A           |
 | `alerting.teampager.overrides`         | List of overrides that may be prioritized over the default configuration                                            | `[]`          |

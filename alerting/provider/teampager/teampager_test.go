@@ -27,6 +27,7 @@ func TestConfig_Validate(t *testing.T) {
 		{Name: "valid-with-schedule-id", Config: Config{WebhookURL: testWebhookURL + "?scheduleId=board-id", WebhookKey: testWebhookKey}, ExpectedError: nil},
 		{Name: "missing-url", Config: Config{WebhookKey: testWebhookKey}, ExpectedError: ErrWebhookURLNotSet},
 		{Name: "relative-url", Config: Config{WebhookURL: "webhooks/org-id", WebhookKey: testWebhookKey}, ExpectedError: ErrInvalidWebhookURL},
+		{Name: "plain-http", Config: Config{WebhookURL: "http://hooks.teampager.io/webhooks/org-id", WebhookKey: testWebhookKey}, ExpectedError: ErrInvalidWebhookURL},
 		{Name: "unsupported-scheme", Config: Config{WebhookURL: "ftp://hooks.teampager.io/webhooks/org-id", WebhookKey: testWebhookKey}, ExpectedError: ErrInvalidWebhookURL},
 		{Name: "unparseable-url", Config: Config{WebhookURL: "https://hooks.teampager.io/%zz", WebhookKey: testWebhookKey}, ExpectedError: ErrInvalidWebhookURL},
 		{Name: "missing-key", Config: Config{WebhookURL: testWebhookURL}, ExpectedError: ErrWebhookKeyNotSet},
@@ -74,6 +75,18 @@ func TestAlertProvider_ValidateWithOverride(t *testing.T) {
 	}
 	if err := providerWithValidOverride.Validate(); err != nil {
 		t.Error("provider should've been valid")
+	}
+	providerWithInvalidOverrideURL := AlertProvider{
+		DefaultConfig: Config{WebhookURL: testWebhookURL, WebhookKey: testWebhookKey},
+		Overrides: []Override{
+			{
+				Config: Config{WebhookURL: "http://hooks.teampager.io/webhooks/org-id"},
+				Group:  "group",
+			},
+		},
+	}
+	if err := providerWithInvalidOverrideURL.Validate(); err != ErrInvalidWebhookURL {
+		t.Errorf("expected ErrInvalidWebhookURL, got %v", err)
 	}
 }
 
@@ -209,6 +222,35 @@ func TestAlertProvider_SendRequest(t *testing.T) {
 	}
 	if body.Status != "firing" || body.DedupKey != "gatus-group_name" || body.Summary != "TRIGGERED: group/name" {
 		t.Errorf("unexpected body: %s", capturedBody)
+	}
+}
+
+func TestAlertProvider_SendWithGroupOverride(t *testing.T) {
+	defer client.InjectHTTPClient(nil)
+	var captured *http.Request
+	client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(r *http.Request) *http.Response {
+		captured = r
+		return &http.Response{StatusCode: http.StatusAccepted, Body: http.NoBody}
+	})})
+	overrideURL := testWebhookURL + "?scheduleId=board-id"
+	provider := AlertProvider{
+		DefaultConfig: Config{WebhookURL: testWebhookURL, WebhookKey: testWebhookKey},
+		Overrides:     []Override{{Group: "group", Config: Config{WebhookURL: overrideURL, WebhookKey: "tpwh_override"}}},
+	}
+	if err := provider.Send(&endpoint.Endpoint{Name: "name", Group: "group"}, &alert.Alert{FailureThreshold: 3}, &endpoint.Result{}, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if captured.URL.String() != overrideURL {
+		t.Errorf("expected the group override URL %s to be used, got %s", overrideURL, captured.URL.String())
+	}
+	if captured.Header.Get("X-Webhook-Key") != "tpwh_override" {
+		t.Errorf("expected the group override key to be used, got %s", captured.Header.Get("X-Webhook-Key"))
+	}
+	if err := provider.Send(&endpoint.Endpoint{Name: "name", Group: "other-group"}, &alert.Alert{FailureThreshold: 3}, &endpoint.Result{}, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if captured.URL.String() != testWebhookURL || captured.Header.Get("X-Webhook-Key") != testWebhookKey {
+		t.Errorf("expected the default config to be used for another group, got %s", captured.URL.String())
 	}
 }
 
