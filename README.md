@@ -557,6 +557,37 @@ Allows you to configure the application wide defaults for the dashboard's UI. So
 | `ui.default-sort-by`      | Default sorting option for endpoints in the dashboard. Can be `name`, `group`, or `health`. Note that user preferences override this.    | `name`                                              |
 | `ui.default-filter-by`    | Default filter option for endpoints in the dashboard. Can be `none`, `failing`, or `unstable`. Note that user preferences override this. | `none`                                              |
 | `ui.login-subtitle`       | Subtitle displayed on the OIDC login page.                                                                                               | `System Monitoring Dashboard`                       |
+| `ui.group-separator`      | When set, the dashboard splits each group on this separator and renders nested, collapsible groups (e.g. `cluster/domain` with `/`). See [Nested groups](#nested-groups). | `""`                                                |
+
+#### Nested groups
+By default, a group is a flat label. If you set `ui.group-separator`, the dashboard splits each group on it and
+renders nested, collapsible groups:
+
+```yaml
+ui:
+  group-separator: "/"
+
+endpoints:
+  - name: checkout-api
+    group: "cluster-prod-us/Payments"
+    url: "https://checkout.prod-us.example.org/health"
+    conditions:
+      - "[STATUS] == 200"
+  - name: catalog-api
+    group: "cluster-prod-us/Catalog"
+    url: "https://catalog.prod-us.example.org/health"
+    conditions:
+      - "[STATUS] == 200"
+```
+
+This renders `cluster-prod-us` with `Payments` and `Catalog` nested inside it. It applies to `endpoints`,
+`external-endpoints` and `suites`, to any depth (`a/b/c`).
+
+- A parent's badge counts every failing endpoint and suite in its subtree; a suite counts once.
+- Whitespace around segments is trimmed, and empty segments are ignored (`a//b` and `a/` do not create blank groups).
+- Collapse state is saved in the browser, keyed by the full path (e.g. `cluster-prod-us/Payments`).
+- This only changes how the dashboard displays groups. The `group` value, endpoint keys, API responses, storage and
+  metrics are unchanged, and `alerting` overrides still match the full group string.
 
 ### Announcements
 System-wide announcements allow you to display important messages at the top of the status page. These can be used to inform users about planned maintenance, ongoing issues, or general information. You can use markdown to format your announcements.
