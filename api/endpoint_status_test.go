@@ -95,6 +95,10 @@ func TestEndpointStatus(t *testing.T) {
 				Name:  "backend",
 				Group: "core",
 			},
+			{
+				Name:  "api 🚨",
+				Group: "core",
+			},
 		},
 		Storage: &storage.Config{
 			MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
@@ -103,6 +107,7 @@ func TestEndpointStatus(t *testing.T) {
 	}
 	watchdog.UpdateEndpointStatus(cfg.Endpoints[0], &endpoint.Result{Success: true, Duration: time.Millisecond, Timestamp: time.Now()})
 	watchdog.UpdateEndpointStatus(cfg.Endpoints[1], &endpoint.Result{Success: false, Duration: time.Second, Timestamp: time.Now()})
+	watchdog.UpdateEndpointStatus(cfg.Endpoints[2], &endpoint.Result{Success: true, Duration: time.Millisecond, Timestamp: time.Now()})
 	api := New(cfg)
 	router := api.Router()
 	type Scenario struct {
@@ -126,6 +131,11 @@ func TestEndpointStatus(t *testing.T) {
 		{
 			Name:         "endpoint-status-pagination",
 			Path:         "/api/v1/endpoints/core_frontend/statuses?page=1&pageSize=20",
+			ExpectedCode: http.StatusOK,
+		},
+		{
+			Name:         "endpoint-status-with-emoji",
+			Path:         "/api/v1/endpoints/core_api-%F0%9F%9A%A8/statuses",
 			ExpectedCode: http.StatusOK,
 		},
 		{
