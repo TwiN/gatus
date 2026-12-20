@@ -13,36 +13,51 @@ import (
 )
 
 func monitorExternalEndpointHeartbeat(ee *endpoint.ExternalEndpoint, cfg *config.Config, extraLabels []string, ctx context.Context) {
-	// Calculate how long until the heartbeat deadline based on the last push stored in the DB.
-	// This ensures that a restart doesn't reset the clock — if a push was already overdue, we
-	// fire immediately rather than waiting a full interval from now.
-	initialDelay := ee.Heartbeat.Interval
-	if status, err := store.Get().GetEndpointStatusByKey(ee.Key(), paging.NewEndpointStatusParams().WithResults(1, 1)); err == nil && len(status.Results) > 0 {
-		lastSeen := status.Results[len(status.Results)-1].Timestamp
-		remaining := time.Until(lastSeen.Add(ee.Heartbeat.Interval))
-		if remaining <= 0 {
-			initialDelay = 0
-		} else {
-			initialDelay = remaining
+	// Wait until the deadline derived from the last stored result rather than a full interval from
+	// now, so that a restart doesn't reset the clock and hide an endpoint that is already overdue.
+	if initialDelay := initialHeartbeatDelay(ee, time.Now()); initialDelay > 0 {
+		timer := time.NewTimer(initialDelay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			logr.Warnf("[watchdog.monitorExternalEndpointHeartbeat] Canceling current execution of group=%s; endpoint=%s; key=%s", ee.Group, ee.Name, ee.Key())
+			return
+		case <-timer.C:
 		}
 	}
-	if initialDelay == 0 {
-		// Already overdue — check immediately, then fall into the regular ticker cadence.
-		executeExternalEndpointHeartbeat(ee, cfg, extraLabels)
-		initialDelay = ee.Heartbeat.Interval
-	}
-	timer := time.NewTimer(initialDelay)
-	defer timer.Stop()
+	// The ticker is started before the first check so that the time a check takes (semaphore,
+	// alerting) doesn't stretch the interval between checks.
+	ticker := time.NewTicker(ee.Heartbeat.Interval)
+	defer ticker.Stop()
+	executeExternalEndpointHeartbeat(ee, cfg, extraLabels)
 	for {
 		select {
 		case <-ctx.Done():
 			logr.Warnf("[watchdog.monitorExternalEndpointHeartbeat] Canceling current execution of group=%s; endpoint=%s; key=%s", ee.Group, ee.Name, ee.Key())
 			return
-		case <-timer.C:
+		case <-ticker.C:
 			executeExternalEndpointHeartbeat(ee, cfg, extraLabels)
-			timer.Reset(ee.Heartbeat.Interval)
 		}
 	}
+}
+
+// initialHeartbeatDelay returns how long to wait before the first heartbeat check: the time left
+// until one interval after the most recent stored result. It returns 0 if that deadline has already
+// passed, and a full interval if the endpoint has no stored result yet or the store lookup fails.
+func initialHeartbeatDelay(ee *endpoint.ExternalEndpoint, now time.Time) time.Duration {
+	// Results page 1 with a page size of 1 is the single most recent result.
+	status, err := store.Get().GetEndpointStatusByKey(ee.Key(), paging.NewEndpointStatusParams().WithResults(1, 1))
+	if err != nil || status == nil || len(status.Results) == 0 {
+		return ee.Heartbeat.Interval
+	}
+	lastSeen := status.Results[len(status.Results)-1].Timestamp
+	remaining := lastSeen.Add(ee.Heartbeat.Interval).Sub(now)
+	if remaining <= 0 {
+		return 0
+	}
+	// If the clock moved backwards since the result was stored, the result looks like it's from the
+	// future. Never wait longer than one interval, which is what the check did before this existed.
+	return min(remaining, ee.Heartbeat.Interval)
 }
 
 func executeExternalEndpointHeartbeat(ee *endpoint.ExternalEndpoint, cfg *config.Config, extraLabels []string) {
