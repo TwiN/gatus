@@ -578,11 +578,25 @@ func TestCondition_evaluate(t *testing.T) {
 			ExpectedOutput:  "len([BODY]) == 8",
 		},
 		{
+			Name:            "len-body-string-with-multibyte-characters",
+			Condition:       Condition("len([BODY]) == 4"),
+			Result:          &Result{Body: []byte("café")},
+			ExpectedSuccess: true,
+			ExpectedOutput:  "len([BODY]) == 4",
+		},
+		{
 			Name:            "len-body-keyed-string",
 			Condition:       Condition("len([BODY].name) == 8"),
 			Result:          &Result{Body: []byte("{\"name\": \"john.doe\"}")},
 			ExpectedSuccess: true,
 			ExpectedOutput:  "len([BODY].name) == 8",
+		},
+		{
+			Name:            "len-body-keyed-string-with-multibyte-characters",
+			Condition:       Condition("len([BODY].name) == 4"),
+			Result:          &Result{Body: []byte(`{"name":"café"}`)},
+			ExpectedSuccess: true,
+			ExpectedOutput:  "len([BODY].name) == 4",
 		},
 		{
 			Name:            "len-body-keyed-int",
