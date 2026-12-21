@@ -1,10 +1,17 @@
 package security
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/coreos/go-oidc/v3/oidc/oidctest"
 	"github.com/gofiber/fiber/v2"
 	"golang.org/x/oauth2"
 )
@@ -164,6 +171,130 @@ func TestConfig_ApplySecurityMiddleware(t *testing.T) {
 		}
 		if response.StatusCode != 401 {
 			t.Error("expected code to be 401, but was", response.StatusCode)
+		}
+	})
+	t.Run("oidc-bearer-token", func(t *testing.T) {
+		priv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal("failed to generate RSA key:", err)
+		}
+		var jwksRequests atomic.Int32
+		oidcServer := &oidctest.Server{
+			PublicKeys: []oidctest.PublicKey{
+				{
+					PublicKey: priv.Public(),
+					KeyID:     "test-key",
+					Algorithm: oidc.RS256,
+				},
+			},
+		}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/jwks" {
+				jwksRequests.Add(1)
+			}
+			oidcServer.ServeHTTP(w, r)
+		}))
+		defer srv.Close()
+		oidcServer.SetIssuer(srv.URL)
+
+		c := &Config{OIDC: &OIDCConfig{
+			IssuerURL:       srv.URL,
+			RedirectURL:     "http://localhost:80/authorization-code/callback",
+			ClientID:        "gatus-client",
+			ClientSecret:    "gatus-secret",
+			Scopes:          []string{"openid"},
+			AllowedSubjects: []string{"service-account@example.com"},
+			SessionTTL:      DefaultOIDCSessionTTL,
+		}}
+		app := fiber.New()
+		if err := c.RegisterHandlers(app); err != nil {
+			t.Fatal("expected no error from RegisterHandlers, got", err)
+		}
+		protected := app.Group("/api")
+		if err := c.ApplySecurityMiddleware(protected); err != nil {
+			t.Fatal("expected no error from ApplySecurityMiddleware, got", err)
+		}
+		protected.Get("/test", func(ctx *fiber.Ctx) error {
+			return ctx.SendStatus(200)
+		})
+
+		signToken := func(sub, aud string, exp time.Time) string {
+			claims := fmt.Sprintf(`{"iss":%q,"aud":%q,"sub":%q,"exp":%d}`, srv.URL, aud, sub, exp.Unix())
+			return oidctest.SignIDToken(priv, "test-key", oidc.RS256, claims)
+		}
+
+		// Valid bearer token
+		validToken := signToken("service-account@example.com", "gatus-client", time.Now().Add(time.Hour))
+		request := httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+validToken)
+		response, err := app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 200 {
+			t.Errorf("expected status 200, got %d", response.StatusCode)
+		}
+		// Second request with same token should hit cache without calling JWKS again
+		jwksCountAfterFirst := jwksRequests.Load()
+		request = httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "bearer "+validToken)
+		request.AddCookie(&http.Cookie{Name: cookieNameSession, Value: "stale-session"})
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 200 {
+			t.Errorf("expected status 200 with cached bearer token, got %d", response.StatusCode)
+		}
+		if jwksRequests.Load() != jwksCountAfterFirst {
+			t.Errorf("expected cached token not to re-query JWKS")
+		}
+
+		// Disallowed subject
+		disallowedToken := signToken("other@example.com", "gatus-client", time.Now().Add(time.Hour))
+		request = httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+disallowedToken)
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 401 {
+			t.Errorf("expected status 401 for disallowed subject, got %d", response.StatusCode)
+		}
+
+		// Wrong audience
+		wrongAudToken := signToken("service-account@example.com", "other-client", time.Now().Add(time.Hour))
+		request = httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+wrongAudToken)
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 401 {
+			t.Errorf("expected status 401 for wrong audience, got %d", response.StatusCode)
+		}
+
+		// Expired token
+		expiredToken := signToken("service-account@example.com", "gatus-client", time.Now().Add(-time.Minute))
+		request = httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+expiredToken)
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 401 {
+			t.Errorf("expected status 401 for expired token, got %d", response.StatusCode)
+		}
+
+		// Malformed token
+		request = httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "Bearer not-a-jwt")
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 401 {
+			t.Errorf("expected status 401 for malformed token, got %d", response.StatusCode)
 		}
 	})
 }
