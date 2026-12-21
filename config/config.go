@@ -644,6 +644,7 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 		alert.TypeTwilio,
 		alert.TypeVonage,
 		alert.TypeWebex,
+		alert.TypeWxPusher,
 		alert.TypeZapier,
 		alert.TypeZulip,
 	}
