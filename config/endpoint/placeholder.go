@@ -26,6 +26,12 @@ const (
 	// Values that could replace the placeholder: NOERROR, FORMERR, SERVFAIL, NXDOMAIN, NOTIMP, REFUSED
 	DNSRCodePlaceholder = "[DNS_RCODE]"
 
+	// DNSAnswerPlaceholder is a placeholder for DNS_ANSWER
+	//
+	// Values that could replace the placeholder: 93.184.215.14, example.com.
+	// Multiple answers are joined with a newline. len() returns the number of answers.
+	DNSAnswerPlaceholder = "[DNS_ANSWER]"
+
 	// ResponseTimePlaceholder is a placeholder for the request response time, in milliseconds.
 	//
 	// Values that could replace the placeholder: 1, 500, 1000, ...
@@ -105,6 +111,7 @@ const (
 //   - [IP]: IP address from the response (e.g., "127.0.0.1")
 //   - [RESPONSE_TIME]: Response time in milliseconds (e.g., "250")
 //   - [DNS_RCODE]: DNS response code (e.g., "NOERROR", "NXDOMAIN")
+//   - [DNS_ANSWER]: DNS answer records, newline-joined; len() returns the answer count
 //   - [CONNECTED]: Connection status (e.g., "true", "false")
 //   - [CERTIFICATE_EXPIRATION]: Certificate expiration time in milliseconds
 //   - [DOMAIN_EXPIRATION]: Domain expiration time in milliseconds
@@ -147,6 +154,14 @@ func ResolvePlaceholder(placeholder string, result *Result, ctx *gontext.Gontext
 		return formatWithFunction(strconv.FormatInt(result.Duration.Milliseconds(), 10), fn), nil
 	case DNSRCodePlaceholder:
 		return formatWithFunction(result.DNSRCode, fn), nil
+	case DNSAnswerPlaceholder:
+		if fn == functionLen {
+			return strconv.Itoa(len(result.DNSAnswers)), nil
+		}
+		if fn == functionHas {
+			return strconv.FormatBool(len(result.DNSAnswers) > 0), nil
+		}
+		return strings.Join(result.DNSAnswers, "\n"), nil
 	case ConnectedPlaceholder:
 		return formatWithFunction(strconv.FormatBool(result.Connected), fn), nil
 	case CertificateExpirationPlaceholder:

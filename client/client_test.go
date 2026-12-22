@@ -710,9 +710,12 @@ func TestQueryDNS(t *testing.T) {
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
-			_, dnsRCode, body, err := QueryDNS(scenario.inputDNS.QueryType, scenario.inputDNS.QueryName, scenario.inputURL)
+			_, dnsRCode, body, answers, err := QueryDNS(scenario.inputDNS.QueryType, scenario.inputDNS.QueryName, scenario.inputURL)
 			if scenario.isErrExpected && err == nil {
 				t.Errorf("there should be an error")
+			}
+			if !scenario.isErrExpected && len(answers) == 0 {
+				t.Errorf("expected at least one DNS answer")
 			}
 			if dnsRCode != scenario.expectedDNSCode {
 				t.Errorf("expected DNSRCode to be %s, got %s", scenario.expectedDNSCode, dnsRCode)
