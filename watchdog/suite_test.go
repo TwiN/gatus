@@ -23,17 +23,9 @@ import (
 func TestExecuteSuite_AlertsUseExecutedEndpoint(t *testing.T) {
 	t.Setenv("MOCK_ALERT_PROVIDER", "true")
 	var requests []string
-	client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(r *http.Request) *http.Response {
+	setupSuiteAlertTest(t, func(r *http.Request) *http.Response {
 		requests = append(requests, r.URL.Path)
 		return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok"))}
-	})})
-	t.Cleanup(func() { client.InjectHTTPClient(nil) })
-	oldSemaphore, oldContext := monitoringSemaphore, ctx
-	monitoringSemaphore = semaphore.NewWeighted(1)
-	ctx = context.Background()
-	t.Cleanup(func() {
-		monitoringSemaphore = oldSemaphore
-		ctx = oldContext
 	})
 	enabled := true
 	skippedAlert := &alert.Alert{
@@ -74,4 +66,71 @@ func TestExecuteSuite_AlertsUseExecutedEndpoint(t *testing.T) {
 	if cleanup.NumberOfSuccessesInARow != 1 || cleanup.NumberOfFailuresInARow != 0 {
 		t.Errorf("cleanup endpoint should receive its success result, got failures=%d successes=%d", cleanup.NumberOfFailuresInARow, cleanup.NumberOfSuccessesInARow)
 	}
+}
+
+func TestExecuteSuite_TriggerAndRecoveryNameCleanupEndpoint(t *testing.T) {
+	t.Setenv("MOCK_ALERT_PROVIDER", "false")
+	var requests []string
+	var failing bool
+	setupSuiteAlertTest(t, func(r *http.Request) *http.Response {
+		path := r.URL.Path
+		requests = append(requests, path)
+		status := http.StatusOK
+		if failing && (path == "/first" || path == "/cleanup") {
+			status = http.StatusInternalServerError
+		}
+		return &http.Response{StatusCode: status, Header: make(http.Header), Body: io.NopCloser(strings.NewReader("ok"))}
+	})
+	enabled := true
+	skippedAlert := alert.Alert{
+		Type: alert.TypeCustom, Enabled: &enabled, FailureThreshold: 2,
+		SuccessThreshold: 1, SendOnResolved: &enabled,
+	}
+	cleanupAlert := skippedAlert
+	conditions := []endpoint.Condition{"[STATUS] == 200"}
+	s := &suite.Suite{
+		Name: "alert-trigger-and-recovery",
+		Endpoints: []*endpoint.Endpoint{
+			{Name: "first", URL: "http://example.com/first", Conditions: conditions},
+			{Name: "skipped", URL: "http://example.com/skipped", Conditions: conditions, Alerts: []*alert.Alert{&skippedAlert}},
+			{Name: "also-skipped", URL: "http://example.com/also-skipped", Conditions: conditions},
+			{Name: "cleanup", URL: "http://example.com/cleanup", Conditions: conditions, AlwaysRun: true, Alerts: []*alert.Alert{&cleanupAlert}},
+		},
+	}
+	if err := s.ValidateAndSetDefaults(); err != nil {
+		t.Fatalf("suite validation failed: %v", err)
+	}
+	cfg := &config.Config{
+		Alerting: &alerting.Config{Custom: &custom.AlertProvider{
+			DefaultConfig: custom.Config{
+				URL:    "http://example.com/alert/[ALERT_TRIGGERED_OR_RESOLVED]/[ENDPOINT_NAME]",
+				Method: http.MethodGet,
+			},
+		}},
+		Maintenance: maintenance.GetDefaultConfig(),
+	}
+	for run, want := range [][]string{
+		{"/first", "/cleanup"},
+		{"/first", "/cleanup", "/alert/TRIGGERED/cleanup"},
+		{"/first", "/skipped", "/also-skipped", "/cleanup", "/alert/RESOLVED/cleanup"},
+	} {
+		failing = run < 2
+		requests = nil
+		executeSuite(s, cfg, nil)
+		if !reflect.DeepEqual(requests, want) {
+			t.Errorf("run %d: expected requests %v, got %v", run+1, want, requests)
+		}
+	}
+}
+
+func setupSuiteAlertTest(t *testing.T, transport test.MockRoundTripper) {
+	client.InjectHTTPClient(&http.Client{Transport: transport})
+	t.Cleanup(func() { client.InjectHTTPClient(nil) })
+	oldSemaphore, oldContext := monitoringSemaphore, ctx
+	monitoringSemaphore = semaphore.NewWeighted(1)
+	ctx = context.Background()
+	t.Cleanup(func() {
+		monitoringSemaphore = oldSemaphore
+		ctx = oldContext
+	})
 }
