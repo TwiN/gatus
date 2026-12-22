@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -96,7 +97,8 @@ func TestSend(t *testing.T) {
 		{"redirect", 307, ok, false, false},
 		{"http failure", 500, "SPT_lab", false, false},
 		{"malformed", 200, "SPT_lab", false, false},
-		{"oversized", 200, ok + strings.Repeat(" ", maxResponseSize), false, false},
+		{"exactly at limit", 200, ok + strings.Repeat(" ", maxResponseSize-len(ok)), false, true},
+		{"oversized", 200, ok + strings.Repeat(" ", maxResponseSize+1-len(ok)), false, false},
 		{"top level failure", 200, `{"code":1001,"data":[{"code":1000}]}`, false, false},
 		{"explicit failure", 200, `{"code":1000,"success":false,"data":[{"code":1000}]}`, false, false},
 		{"missing recipient", 200, `{"code":1000}`, false, false},
@@ -137,6 +139,46 @@ func TestSend(t *testing.T) {
 				t.Fatal("unexpected result or leaked credential")
 			}
 		})
+	}
+}
+
+func TestConfigJSONOmitsRecipients(t *testing.T) {
+	t.Parallel()
+	provider := AlertProvider{
+		DefaultConfig: Config{SPT: "SPT_default"},
+		Overrides:     []Override{{Group: "lab", Config: Config{SPT: "SPT_lab"}}},
+	}
+	data, err := json.Marshal(provider)
+	if err != nil || strings.Contains(string(data), "SPT_") {
+		t.Fatal("serialized provider must omit default and group tokens")
+	}
+}
+
+func TestSendDefaultRoute(t *testing.T) {
+	defer client.InjectHTTPClient(nil)
+	provider := AlertProvider{DefaultConfig: Config{SPT: "SPT_default"}}
+	for _, interrupted := range []bool{false, true} {
+		calls := 0
+		client.InjectHTTPClient(&http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
+			calls++
+			defer req.Body.Close()
+			var body map[string]any
+			if json.NewDecoder(req.Body).Decode(&body) != nil || !reflect.DeepEqual(body, map[string]any{
+				"spt": "SPT_default", "contentType": float64(1), "content": "Gatus alert triggered",
+			}) {
+				t.Fatal("expected the default recipient and an unlabelled notification")
+			}
+			var r io.Reader = strings.NewReader(`{"code":1000,"data":[{"code":1000}]}`)
+			if interrupted {
+				// A complete JSON prefix does not establish that the response finished.
+				r = io.MultiReader(r, iotest.ErrReader(io.ErrUnexpectedEOF))
+			}
+			return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(r)}, nil
+		})})
+		err := provider.Send(&endpoint.Endpoint{}, &alert.Alert{}, nil, false)
+		if calls != 1 || (err != nil) != interrupted {
+			t.Fatalf("unexpected delivery result with interrupted=%t", interrupted)
+		}
 	}
 }
 

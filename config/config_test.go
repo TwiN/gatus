@@ -2216,6 +2216,41 @@ endpoints:
 	}
 }
 
+func TestParseAndValidateConfigBytesWithInvalidWxPusherAlerting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, defaultSPT, groupSPT string
+	}{
+		{"missing default token", "", "SPT_lab"},
+		{"missing group token", "SPT_default", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseAndValidateConfigBytes([]byte(fmt.Sprintf(`
+alerting:
+  wxpusher:
+    spt: %q
+    overrides:
+      - group: lab
+        spt: %q
+endpoints:
+  - name: website
+    group: lab
+    url: "https://example.com"
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: wxpusher
+`, tc.defaultSPT, tc.groupSPT)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Alerting == nil || cfg.Alerting.WxPusher != nil || cfg.Alerting.GetAlertingProviderByAlertType(alert.TypeWxPusher) != nil {
+				t.Fatal("invalid recipient configuration must disable the entire WxPusher provider")
+			}
+		})
+	}
+}
+
 func TestConfig_GetUniqueExtraMetricLabels(t *testing.T) {
 	tests := []struct {
 		name     string
