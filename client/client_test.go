@@ -30,7 +30,9 @@ func isIgnorableNetworkTestError(err error) bool {
 	errString := err.Error()
 	return strings.Contains(errString, "no such host") ||
 		strings.Contains(errString, "connection reset by peer") ||
+		strings.Contains(errString, "connection refused") ||
 		strings.Contains(errString, "i/o timeout") ||
+		strings.Contains(errString, "context deadline exceeded") ||
 		strings.Contains(errString, "server misbehaving")
 }
 
@@ -81,34 +83,60 @@ func TestRdapQuery(t *testing.T) {
 	}
 }
 
+// getDomainExpirationWithRetry retries on transient network errors (e.g. a momentarily
+// unreachable whois/RDAP server) before giving up, since those errors are not indicative of a bug.
+func getDomainExpirationWithRetry(t *testing.T, hostname string) (time.Duration, error) {
+	t.Helper()
+	var domainExpiration time.Duration
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		domainExpiration, err = GetDomainExpiration(hostname)
+		if !isIgnorableNetworkTestError(err) {
+			return domainExpiration, err
+		}
+		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
+	}
+	return domainExpiration, err
+}
+
 func TestGetDomainExpiration(t *testing.T) {
 	t.Parallel()
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Fatalf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
 	// Hack to pretend like the domain is expiring in 1 hour, which should trigger a refresh
 	whoisExpirationDateCache.SetWithTTL("gatus.io", time.Now().Add(time.Hour), 25*time.Hour)
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
 	// Make sure the refresh works when the ttl is <24 hours
 	whoisExpirationDateCache.SetWithTTL("gatus.io", time.Now().Add(35*time.Hour), 23*time.Hour)
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
 	// .net domain: should succeed via RDAP or WHOIS fallback (#1570)
-	if domainExpiration, err := GetDomainExpiration("google.net"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "google.net"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil for .net domain, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0 for .net domain")

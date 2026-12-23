@@ -1409,6 +1409,116 @@ endpoints:
 	}
 }
 
+func TestParseAndValidateConfigBytesWithAlertingAndDefaultAlertInSuites(t *testing.T) {
+	config, err := parseAndValidateConfigBytes([]byte(`
+alerting:
+  custom:
+    url: "https://example.com/alert"
+    default-alert:
+      enabled: true
+      description: default description
+      failure-threshold: 1
+      success-threshold: 1
+      send-on-resolved: true
+      minimum-reminder-interval: 10m
+  slack:
+    webhook-url: "http://example.com"
+
+endpoints:
+  - name: website
+    url: https://twin.sh/health
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: custom
+
+suites:
+  - name: suite-one
+    group: core
+    interval: 30s
+    endpoints:
+      - name: step1
+        url: https://example.com/step1
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+          - type: custom
+            failure-threshold: 5
+            send-on-resolved: false
+            description: step description
+          - type: slack
+      - name: step2
+        url: https://example.com/step2
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+  - name: suite-two
+    interval: 30s
+    endpoints:
+      - name: step1
+        url: https://example.com/step1
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+`))
+	if err != nil {
+		t.Fatal("expected no error, got", err)
+	}
+	if config == nil {
+		t.Fatal("Config shouldn't have been nil")
+	}
+	type expectedAlert struct {
+		failureThreshold int
+		successThreshold int
+		sendOnResolved   bool
+		description      string
+		reminderInterval time.Duration
+	}
+	inherited := expectedAlert{failureThreshold: 1, successThreshold: 1, sendOnResolved: true, description: "default description", reminderInterval: 10 * time.Minute}
+	scenarios := []struct {
+		name     string
+		alert    *alert.Alert
+		expected expectedAlert
+	}{
+		{name: "endpoint", alert: config.Endpoints[0].Alerts[0], expected: inherited},
+		{name: "suite-one/step1/default", alert: config.Suites[0].Endpoints[0].Alerts[0], expected: inherited},
+		{
+			name:     "suite-one/step1/overridden",
+			alert:    config.Suites[0].Endpoints[0].Alerts[1],
+			expected: expectedAlert{failureThreshold: 5, successThreshold: 1, sendOnResolved: false, description: "step description", reminderInterval: 10 * time.Minute},
+		},
+		{
+			name:     "suite-one/step1/provider-without-default-alert",
+			alert:    config.Suites[0].Endpoints[0].Alerts[2],
+			expected: expectedAlert{failureThreshold: 3, successThreshold: 2},
+		},
+		{name: "suite-one/step2", alert: config.Suites[0].Endpoints[1].Alerts[0], expected: inherited},
+		{name: "suite-two/step1", alert: config.Suites[1].Endpoints[0].Alerts[0], expected: inherited},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.alert.FailureThreshold != scenario.expected.failureThreshold {
+				t.Errorf("expected failure threshold to be %d, got %d", scenario.expected.failureThreshold, scenario.alert.FailureThreshold)
+			}
+			if scenario.alert.SuccessThreshold != scenario.expected.successThreshold {
+				t.Errorf("expected success threshold to be %d, got %d", scenario.expected.successThreshold, scenario.alert.SuccessThreshold)
+			}
+			if scenario.alert.IsSendingOnResolved() != scenario.expected.sendOnResolved {
+				t.Errorf("expected send-on-resolved to be %v, got %v", scenario.expected.sendOnResolved, scenario.alert.IsSendingOnResolved())
+			}
+			if scenario.alert.GetDescription() != scenario.expected.description {
+				t.Errorf("expected description to be %q, got %q", scenario.expected.description, scenario.alert.GetDescription())
+			}
+			if scenario.alert.MinimumReminderInterval != scenario.expected.reminderInterval {
+				t.Errorf("expected minimum reminder interval to be %s, got %s", scenario.expected.reminderInterval, scenario.alert.MinimumReminderInterval)
+			}
+		})
+	}
+}
+
 func TestParseAndValidateConfigBytesWithAlertingAndDefaultAlertAndMultipleAlertsOfSameTypeWithOverriddenParameters(t *testing.T) {
 	config, err := parseAndValidateConfigBytes([]byte(`
 alerting:
