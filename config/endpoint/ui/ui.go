@@ -30,6 +30,9 @@ type Config struct {
 }
 
 type Badge struct {
+	// Label is the label of the Shields.io health badge. Defaults to "gatus".
+	Label string `yaml:"label,omitempty"`
+
 	ResponseTime *ResponseTime `yaml:"response-time"`
 }
 
@@ -44,6 +47,9 @@ var (
 // ValidateAndSetDefaults validates the UI configuration and sets the default values
 func (config *Config) ValidateAndSetDefaults() error {
 	if config.Badge != nil {
+		if config.Badge.ResponseTime == nil {
+			config.Badge.ResponseTime = GetDefaultConfig().Badge.ResponseTime
+		}
 		if len(config.Badge.ResponseTime.Thresholds) != 5 {
 			return ErrInvalidBadgeResponseTimeConfig
 		}

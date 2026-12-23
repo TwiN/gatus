@@ -142,37 +142,41 @@ func HealthBadge(c *fiber.Ctx) error {
 	return c.Status(200).Send(generateHealthBadgeSVG(healthStatus))
 }
 
-func HealthBadgeShields(c *fiber.Ctx) error {
-	key, err := url.QueryUnescape(c.Params("key"))
-	if err != nil {
-		return c.Status(400).SendString("invalid key encoding")
-	}
-	pagingConfig := paging.NewEndpointStatusParams()
-	status, err := store.Get().GetEndpointStatusByKey(key, pagingConfig.WithResults(1, 1))
-	if err != nil {
-		if errors.Is(err, common.ErrEndpointNotFound) {
-			return c.Status(404).SendString(err.Error())
-		} else if errors.Is(err, common.ErrInvalidTimeRange) {
-			return c.Status(400).SendString(err.Error())
+// HealthBadgeShields returns the health of an endpoint in the Shields.io endpoint badge format.
+// The label of the badge can be configured per endpoint through ui.badge.label.
+func HealthBadgeShields(cfg *config.Config) fiber.Handler {
+	return func(c *fiber.Ctx) error {
+		key, err := url.QueryUnescape(c.Params("key"))
+		if err != nil {
+			return c.Status(400).SendString("invalid key encoding")
 		}
-		return c.Status(500).SendString(err.Error())
-	}
-	healthStatus := HealthStatusUnknown
-	if len(status.Results) > 0 {
-		if status.Results[0].Success {
-			healthStatus = HealthStatusUp
-		} else {
-			healthStatus = HealthStatusDown
+		pagingConfig := paging.NewEndpointStatusParams()
+		status, err := store.Get().GetEndpointStatusByKey(key, pagingConfig.WithResults(1, 1))
+		if err != nil {
+			if errors.Is(err, common.ErrEndpointNotFound) {
+				return c.Status(404).SendString(err.Error())
+			} else if errors.Is(err, common.ErrInvalidTimeRange) {
+				return c.Status(400).SendString(err.Error())
+			}
+			return c.Status(500).SendString(err.Error())
 		}
+		healthStatus := HealthStatusUnknown
+		if len(status.Results) > 0 {
+			if status.Results[0].Success {
+				healthStatus = HealthStatusUp
+			} else {
+				healthStatus = HealthStatusDown
+			}
+		}
+		c.Set("Content-Type", "application/json")
+		c.Set("Cache-Control", "no-cache, no-store, must-revalidate")
+		c.Set("Expires", "0")
+		jsonData, err := generateHealthBadgeShields(getBadgeShieldsLabel(key, cfg), healthStatus)
+		if err != nil {
+			return c.Status(500).SendString(err.Error())
+		}
+		return c.Status(200).Send(jsonData)
 	}
-	c.Set("Content-Type", "application/json")
-	c.Set("Cache-Control", "no-cache, no-store, must-revalidate")
-	c.Set("Expires", "0")
-	jsonData, err := generateHealthBadgeShields(healthStatus)
-	if err != nil {
-		return c.Status(500).SendString(err.Error())
-	}
-	return c.Status(200).Send(jsonData)
 }
 
 func generateUptimeBadgeSVG(duration string, uptime float64) []byte {
@@ -356,11 +360,18 @@ func generateHealthBadgeSVG(healthStatus string) []byte {
 	return svg
 }
 
-func generateHealthBadgeShields(healthStatus string) ([]byte, error) {
+func getBadgeShieldsLabel(key string, cfg *config.Config) string {
+	if endpoint := cfg.GetEndpointByKey(key); endpoint != nil && endpoint.UIConfig != nil && endpoint.UIConfig.Badge != nil && endpoint.UIConfig.Badge.Label != "" {
+		return endpoint.UIConfig.Badge.Label
+	}
+	return "gatus"
+}
+
+func generateHealthBadgeShields(label, healthStatus string) ([]byte, error) {
 	color := getBadgeShieldsColorFromHealth(healthStatus)
 	data := map[string]interface{}{
 		"schemaVersion": 1,
-		"label":         "gatus",
+		"label":         label,
 		"message":       healthStatus,
 		"color":         color,
 	}
