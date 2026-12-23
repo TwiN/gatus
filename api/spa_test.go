@@ -72,6 +72,14 @@ func TestSinglePageApplication(t *testing.T) {
 			ExpectedDarkTheme: true,
 			ExpectedCode:      200,
 		},
+		{
+			Name:              "frontend-endpoint-with-emoji",
+			Path:              "/endpoints/core_api-%F0%9F%9A%A8",
+			CookieDarkMode:    false,
+			UIDarkMode:        false,
+			ExpectedDarkTheme: false,
+			ExpectedCode:      200,
+		},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.Name, func(t *testing.T) {
