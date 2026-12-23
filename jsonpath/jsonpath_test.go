@@ -335,6 +335,22 @@ func TestEval(t *testing.T) {
 			ExpectedOutputLength: 0,
 			ExpectedError:        true,
 		},
+		{
+			Name:                 "string-with-multibyte-characters",
+			Path:                 "name",
+			Data:                 `{"name": "café"}`,
+			ExpectedOutput:       "café",
+			ExpectedOutputLength: 4,
+			ExpectedError:        false,
+		},
+		{
+			Name:                 "object-with-multibyte-characters",
+			Path:                 "data",
+			Data:                 `{"data": {"name": "café"}}`,
+			ExpectedOutput:       `{"name":"café"}`,
+			ExpectedOutputLength: 15,
+			ExpectedError:        false,
+		},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.Name, func(t *testing.T) {
