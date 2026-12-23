@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/smtp"
 	"os"
 	"runtime"
@@ -314,8 +315,14 @@ func sshHostAndPort(address string) (host, port string, ok bool) {
 	}
 	host, opened := strings.CutPrefix(address, "[")
 	host, closed := strings.CutSuffix(host, "]")
-	if opened != closed || (strings.Contains(host, ":") && net.ParseIP(host) == nil) {
+	if opened != closed {
 		return "", "", false
+	}
+	if strings.Contains(host, ":") {
+		// Unlike net.ParseIP, netip.ParseAddr takes a zone ("fe80::1%eth0")
+		if _, err := netip.ParseAddr(host); err != nil {
+			return "", "", false
+		}
 	}
 	return host, "22", true
 }
