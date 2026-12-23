@@ -305,7 +305,7 @@ func parseAndValidateConfigBytes(yamlBytes []byte) (config *Config, err error) {
 			logr.Warn("WARNING: Please use the GATUS_LOG_LEVEL environment variable instead")
 		}
 		// XXX: End of v6.0.0 removals
-		ValidateAlertingConfig(config.Alerting, config.Endpoints, config.ExternalEndpoints)
+		ValidateAlertingConfig(config.Alerting, config.Endpoints, config.ExternalEndpoints, config.Suites)
 		if err := ValidateSecurityConfig(config); err != nil {
 			return nil, err
 		}
@@ -597,7 +597,7 @@ func ValidateSecurityConfig(config *Config) error {
 // Note that the alerting configuration has to be validated before the endpoint configuration, because the default alert
 // returned by provider.AlertProvider.GetDefaultAlert() must be parsed before endpoint.Endpoint.ValidateAndSetDefaults()
 // sets the default alert values when none are set.
-func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoint.Endpoint, externalEndpoints []*endpoint.ExternalEndpoint) {
+func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoint.Endpoint, externalEndpoints []*endpoint.ExternalEndpoint, suites []*suite.Suite) {
 	if alertingConfig == nil {
 		logr.Info("[config.ValidateAlertingConfig] Alerting is not configured")
 		return
@@ -677,6 +677,23 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 								if len(endpointAlert.ProviderOverride) > 0 {
 									if err = alertProvider.ValidateOverrides(ee.Group, endpointAlert); err != nil {
 										logr.Warnf("[config.ValidateAlertingConfig] endpoint with key=%s has invalid overrides for provider=%s: %s", ee.Key(), alertType, err.Error())
+									}
+								}
+							}
+						}
+					}
+					for _, s := range suites {
+						for _, ep := range s.Endpoints {
+							for alertIndex, endpointAlert := range ep.Alerts {
+								if alertType == endpointAlert.Type {
+									logr.Debugf("[config.ValidateAlertingConfig] Parsing alert %d with default alert for provider=%s in endpoint with name=%s in suite with key=%s", alertIndex, alertType, ep.Name, s.Key())
+									provider.MergeProviderDefaultAlertIntoEndpointAlert(alertProvider.GetDefaultAlert(), endpointAlert)
+									// Validate the endpoint alert's overrides, if applicable
+									// The group of a suite endpoint is only set from the suite during its validation, which happens later
+									if len(endpointAlert.ProviderOverride) > 0 {
+										if err = alertProvider.ValidateOverrides(s.Group, endpointAlert); err != nil {
+											logr.Warnf("[config.ValidateAlertingConfig] endpoint with name=%s in suite with key=%s has invalid overrides for provider=%s: %s", ep.Name, s.Key(), alertType, err.Error())
+										}
 									}
 								}
 							}
