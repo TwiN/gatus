@@ -527,7 +527,7 @@ func QueryWebSocket(address, body string, headers map[string]string, config *Con
 	return true, msg, nil
 }
 
-func QueryDNS(queryType, queryName, url string) (connected bool, dnsRcode string, body []byte, err error) {
+func QueryDNS(queryType, queryName, url string) (connected bool, dnsRcode string, body []byte, answers []string, err error) {
 	if !strings.Contains(url, ":") {
 		url = fmt.Sprintf("%s:%d", url, dnsPort)
 	}
@@ -540,7 +540,7 @@ func QueryDNS(queryType, queryName, url string) (connected bool, dnsRcode string
 		if rev, convErr := reverseNameForIP(queryName); convErr == nil {
 			queryName = rev
 		} else {
-			return false, "", nil, convErr
+			return false, "", nil, nil, convErr
 		}
 	}
 	c := new(dns.Client)
@@ -549,52 +549,58 @@ func QueryDNS(queryType, queryName, url string) (connected bool, dnsRcode string
 	r, _, err := c.Exchange(m, url)
 	if err != nil {
 		logr.Infof("[client.QueryDNS] Error exchanging DNS message: %v", err)
-		return false, "", nil, err
+		return false, "", nil, nil, err
 	}
 	connected = true
 	dnsRcode = dns.RcodeToString[r.Rcode]
 	for _, rr := range r.Answer {
+		var answer string
 		switch rr.Header().Rrtype {
 		case dns.TypeA:
 			if a, ok := rr.(*dns.A); ok {
-				body = []byte(a.A.String())
+				answer = a.A.String()
 			}
 		case dns.TypeAAAA:
 			if aaaa, ok := rr.(*dns.AAAA); ok {
-				body = []byte(aaaa.AAAA.String())
+				answer = aaaa.AAAA.String()
 			}
 		case dns.TypeCNAME:
 			if cname, ok := rr.(*dns.CNAME); ok {
-				body = []byte(cname.Target)
+				answer = cname.Target
 			}
 		case dns.TypeMX:
 			if mx, ok := rr.(*dns.MX); ok {
-				body = []byte(mx.Mx)
+				answer = mx.Mx
 			}
 		case dns.TypeNS:
 			if ns, ok := rr.(*dns.NS); ok {
-				body = []byte(ns.Ns)
+				answer = ns.Ns
 			}
 		case dns.TypePTR:
 			if ptr, ok := rr.(*dns.PTR); ok {
-				body = []byte(ptr.Ptr)
+				answer = ptr.Ptr
 			}
 		case dns.TypeSRV:
 			if srv, ok := rr.(*dns.SRV); ok {
-				body = []byte(fmt.Sprintf("%s:%d", srv.Target, srv.Port))
+				answer = fmt.Sprintf("%s:%d", srv.Target, srv.Port)
 			}
 		case dns.TypeTXT:
 			if txt, ok := rr.(*dns.TXT); ok {
+				answer = strings.Join(txt.Txt, "")
 				if len(body) > 0 {
 					body = append(body, '\n')
 				}
-				body = append(body, []byte(strings.Join(txt.Txt, ""))...)
+				body = append(body, []byte(answer)...)
 			}
 		default:
-			body = []byte("query type is not supported yet")
+			answer = "query type is not supported yet"
 		}
+		if rr.Header().Rrtype != dns.TypeTXT {
+			body = []byte(answer)
+		}
+		answers = append(answers, answer)
 	}
-	return connected, dnsRcode, body, nil
+	return connected, dnsRcode, body, answers, nil
 }
 
 // InjectHTTPClient is used to inject a custom HTTP client for testing purposes
