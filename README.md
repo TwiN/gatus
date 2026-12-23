@@ -2610,8 +2610,8 @@ endpoints:
 
 > This provider has been tested with mocked responses only. Live device delivery has not been verified.
 
-[WxPusher](https://wxpusher.zjiecode.com/) can send an alert to one account using its
-[Simple Push Token (SPT)](https://wxpusher.zjiecode.com/docs/spt.html). Copy the token from **Me → SPT** in the
+[WxPusher](https://wxpusher.zjiecode.com/?utm_source=gatus&utm_medium=integration&utm_campaign=native-integration&utm_content=readme-home) can send an alert to one account using its
+[Simple Push Token (SPT)](https://wxpusher.zjiecode.com/docs/spt.html?utm_source=gatus&utm_medium=integration&utm_campaign=native-integration&utm_content=readme-spt). Copy the token from **Me → SPT** in the
 mobile app. Anyone with the token can send you messages. Inject it through an environment variable.
 
 | Parameter | Description | Default |
