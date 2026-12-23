@@ -68,6 +68,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring Google Chat alerts](#configuring-google-chat-alerts)
     - [Configuring Gotify alerts](#configuring-gotify-alerts)
     - [Configuring HomeAssistant alerts](#configuring-homeassistant-alerts)
+    - [Configuring hook2push alerts](#configuring-hook2push-alerts)
     - [Configuring IFTTT alerts](#configuring-ifttt-alerts)
     - [Configuring Ilert alerts](#configuring-ilert-alerts)
     - [Configuring Incident.io alerts](#configuring-incidentio-alerts)
@@ -862,6 +863,7 @@ endpoints:
 | `alerting.googlechat`      | Configuration for alerts of type `googlechat`. <br />See [Configuring Google Chat alerts](#configuring-google-chat-alerts).             | `{}`    |
 | `alerting.gotify`          | Configuration for alerts of type `gotify`. <br />See [Configuring Gotify alerts](#configuring-gotify-alerts).                           | `{}`    |
 | `alerting.homeassistant`   | Configuration for alerts of type `homeassistant`. <br />See [Configuring HomeAssistant alerts](#configuring-homeassistant-alerts).      | `{}`    |
+| `alerting.hook2push`       | Configuration for alerts of type `hook2push`. <br />See [Configuring hook2push alerts](#configuring-hook2push-alerts).                  | `{}`    |
 | `alerting.ifttt`           | Configuration for alerts of type `ifttt`. <br />See [Configuring IFTTT alerts](#configuring-ifttt-alerts).                              | `{}`    |
 | `alerting.ilert`           | Configuration for alerts of type `ilert`. <br />See [Configuring ilert alerts](#configuring-ilert-alerts).                              | `{}`    |
 | `alerting.incident-io`     | Configuration for alerts of type `incident-io`. <br />See [Configuring Incident.io alerts](#configuring-incidentio-alerts).             | `{}`    |
@@ -1508,6 +1510,44 @@ action:
 ```
 
 </details>
+
+
+#### Configuring hook2push alerts
+| Parameter                              | Description                                                                                    | Default               |
+|:---------------------------------------|:-----------------------------------------------------------------------------------------------|:----------------------|
+| `alerting.hook2push`                   | Configuration for alerts of type `hook2push`                                                   | `{}`                  |
+| `alerting.hook2push.url`               | URL of the hook2push endpoint. Treat it like a password                                        | Required `""`         |
+| `alerting.hook2push.secret`            | Secret of the endpoint. Only needed if the endpoint is secured                                 | `""`                  |
+| `alerting.hook2push.title`             | Title of the notification                                                                      | `"Gatus: <endpoint>"` |
+| `alerting.hook2push.tag`               | Tag of the notification, which can be switched on and off in the app                           | `""`                  |
+| `alerting.hook2push.time-sensitive`    | Whether triggered alerts are delivered while a Focus is on. Resolved alerts never are          | `false`               |
+| `alerting.hook2push.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)     | N/A                   |
+| `alerting.hook2push.overrides`         | List of overrides that may be prioritized over the default configuration                       | `[]`                  |
+| `alerting.hook2push.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration            | `""`                  |
+| `alerting.hook2push.overrides[].*`     | See `alerting.hook2push.*` parameters. The default `secret` is not used with a different `url` | `{}`                  |
+
+```yaml
+alerting:
+  hook2push:
+    url: "${HOOK2PUSH_URL}"  # https://hook2push.com/h/<token>
+    time-sensitive: true
+
+endpoints:
+  - name: website
+    url: "https://twin.sh/health"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == UP"
+      - "[RESPONSE_TIME] < 300"
+    alerts:
+      - type: hook2push
+        description: "healthcheck failed"
+        send-on-resolved: true
+```
+
+[hook2push](https://hook2push.com) delivers the alert as a push notification to an iPhone, iPad or Mac with the
+hook2push app. Create an endpoint in the app and use its URL.
 
 
 #### Configuring IFTTT alerts

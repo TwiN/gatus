@@ -616,6 +616,7 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 		alert.TypeGoogleChat,
 		alert.TypeGotify,
 		alert.TypeHomeAssistant,
+		alert.TypeHook2push,
 		alert.TypeIFTTT,
 		alert.TypeIlert,
 		alert.TypeIncidentIO,

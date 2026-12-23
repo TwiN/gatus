@@ -44,6 +44,9 @@ const (
 	// TypeHomeAssistant is the Type for the homeassistant alerting provider
 	TypeHomeAssistant Type = "homeassistant"
 
+	// TypeHook2push is the Type for the hook2push alerting provider
+	TypeHook2push Type = "hook2push"
+
 	// TypeIFTTT is the Type for the ifttt alerting provider
 	TypeIFTTT Type = "ifttt"
 
