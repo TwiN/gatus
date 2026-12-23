@@ -1,11 +1,13 @@
 package sql
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
@@ -55,6 +57,22 @@ var (
 type Store struct {
 	driver, path string
 
+	dbMu                 sync.RWMutex
+	reconnectMu          sync.Mutex
+	closed               bool
+	closeCtx             context.Context
+	closeCancel          context.CancelFunc
+	dbPool               *managedDB
+	retiredPools         map[*managedDB]struct{}
+	nextPoolGen          uint64
+	inFlightReconnect    *reconnectAttempt
+	reconnectCooldown    time.Duration
+	reconnectTimeout     time.Duration
+	lastReconnectAttempt time.Time
+	openDBFunc           func(driver, path string) (*sql.DB, error)
+	verifyWritableFunc   func(ctx context.Context, q queryRower) error
+	nowFunc              func() time.Time
+
 	db *sql.DB
 
 	// writeThroughCache is a cache used to drastically decrease read latency by pre-emptively
@@ -76,13 +94,23 @@ func NewStore(driver, path string, caching bool, maximumNumberOfResults, maximum
 	store := &Store{
 		driver:                 driver,
 		path:                   path,
+		reconnectCooldown:      defaultPostgresReconnectCooldown,
+		reconnectTimeout:       defaultPostgresReconnectTimeout,
 		maximumNumberOfResults: maximumNumberOfResults,
 		maximumNumberOfEvents:  maximumNumberOfEvents,
 	}
+	var db *sql.DB
+	var connector *postgresFailoverConnector
 	var err error
-	if store.db, err = sql.Open(driver, path); err != nil {
+	if driver == "postgres" {
+		db, connector, _, err = openPostgresDB(path, 0, false)
+	} else {
+		db, err = sql.Open(driver, path)
+	}
+	if err != nil {
 		return nil, err
 	}
+	store.initPoolWithConnector(db, connector)
 	if err := store.db.Ping(); err != nil {
 		return nil, err
 	}
@@ -115,7 +143,9 @@ func (s *Store) createSchema() error {
 // GetAllEndpointStatuses returns all monitored endpoint.Status
 // with a subset of endpoint.Result defined by the page and pageSize parameters
 func (s *Store) GetAllEndpointStatuses(params *paging.EndpointStatusParams) ([]*endpoint.Status, error) {
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -126,7 +156,7 @@ func (s *Store) GetAllEndpointStatuses(params *paging.EndpointStatusParams) ([]*
 	}
 	endpointStatuses := make([]*endpoint.Status, 0, len(keys))
 	for _, key := range keys {
-		endpointStatus, err := s.getEndpointStatusByKey(tx, key, params)
+		endpointStatus, err := s.getEndpointStatusByKeyForGen(tx, pool.gen, key, params)
 		if err != nil {
 			continue
 		}
@@ -145,11 +175,13 @@ func (s *Store) GetEndpointStatus(groupName, endpointName string, params *paging
 
 // GetEndpointStatusByKey returns the endpoint status for a given key
 func (s *Store) GetEndpointStatusByKey(key string, params *paging.EndpointStatusParams) (*endpoint.Status, error) {
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	endpointStatus, err := s.getEndpointStatusByKey(tx, key, params)
+	endpointStatus, err := s.getEndpointStatusByKeyForGen(tx, pool.gen, key, params)
 	if err != nil {
 		_ = tx.Rollback()
 		return nil, err
@@ -165,7 +197,9 @@ func (s *Store) GetUptimeByKey(key string, from, to time.Time) (float64, error) 
 	if from.After(to) {
 		return 0, common.ErrInvalidTimeRange
 	}
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return 0, err
 	}
@@ -190,7 +224,9 @@ func (s *Store) GetAverageResponseTimeByKey(key string, from, to time.Time) (int
 	if from.After(to) {
 		return 0, common.ErrInvalidTimeRange
 	}
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return 0, err
 	}
@@ -215,7 +251,9 @@ func (s *Store) GetHourlyAverageResponseTimeByKey(key string, from, to time.Time
 	if from.After(to) {
 		return nil, common.ErrInvalidTimeRange
 	}
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -237,7 +275,13 @@ func (s *Store) GetHourlyAverageResponseTimeByKey(key string, from, to time.Time
 
 // InsertEndpointResult adds the observed result for the specified endpoint into the store
 func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Result) error {
-	tx, err := s.db.Begin()
+	return s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		return s.insertEndpointResultOnce(pool, conn, ep, result)
+	})
+}
+
+func (s *Store) insertEndpointResultOnce(pool *managedDB, conn **sql.Conn, ep *endpoint.Endpoint, result *endpoint.Result) error {
+	tx, err := s.beginWriteTx(pool, conn)
 	if err != nil {
 		return err
 	}
@@ -277,11 +321,19 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 			Timestamp: result.Timestamp.Add(-50 * time.Millisecond),
 		})
 		if err != nil {
+			if isPostgresReadOnlyCandidate(err) {
+				_ = tx.Rollback()
+				return err
+			}
 			// Silently fail
 			logr.Errorf("[sql.InsertEndpointResult] Failed to insert event=%s for endpoint with key=%s: %s", endpoint.EventStart, ep.Key(), err.Error())
 		}
 		event := endpoint.NewEventFromResult(result)
 		if err = s.insertEndpointEvent(tx, endpointID, event); err != nil {
+			if isPostgresReadOnlyCandidate(err) {
+				_ = tx.Rollback()
+				return err
+			}
 			// Silently fail
 			logr.Errorf("[sql.InsertEndpointResult] Failed to insert event=%s for endpoint with key=%s: %s", event.Type, ep.Key(), err.Error())
 		}
@@ -299,6 +351,10 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 			if lastResultSuccess != result.Success {
 				event := endpoint.NewEventFromResult(result)
 				if err = s.insertEndpointEvent(tx, endpointID, event); err != nil {
+					if isPostgresReadOnlyCandidate(err) {
+						_ = tx.Rollback()
+						return err
+					}
 					// Silently fail
 					logr.Errorf("[sql.InsertEndpointResult] Failed to insert event=%s for endpoint with key=%s: %s", event.Type, ep.Key(), err.Error())
 				}
@@ -309,6 +365,10 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 		// (since we're only deleting MaximumNumberOfEvents at a time instead of 1)
 		if numberOfEvents > int64(s.maximumNumberOfEvents+eventsAboveMaximumCleanUpThreshold) {
 			if err = s.deleteOldEndpointEvents(tx, endpointID); err != nil {
+				if isPostgresReadOnlyCandidate(err) {
+					_ = tx.Rollback()
+					return err
+				}
 				logr.Errorf("[sql.InsertEndpointResult] Failed to delete old events for endpoint with key=%s: %s", ep.Key(), err.Error())
 			}
 		}
@@ -326,6 +386,10 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 	} else {
 		if numberOfResults > int64(s.maximumNumberOfResults+resultsAboveMaximumCleanUpThreshold) {
 			if err = s.deleteOldEndpointResults(tx, endpointID); err != nil {
+				if isPostgresReadOnlyCandidate(err) {
+					_ = tx.Rollback()
+					return err
+				}
 				logr.Errorf("[sql.InsertEndpointResult] Failed to delete old results for endpoint with key=%s: %s", ep.Key(), err.Error())
 			}
 		}
@@ -333,6 +397,10 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 	// Finally, we need to insert the uptime data.
 	// Because the uptime data significantly outlives the results, we can't rely on the results for determining the uptime
 	if err = s.updateEndpointUptime(tx, endpointID, result); err != nil {
+		if isPostgresReadOnlyCandidate(err) {
+			_ = tx.Rollback()
+			return err
+		}
 		logr.Errorf("[sql.InsertEndpointResult] Failed to update uptime for endpoint with key=%s: %s", ep.Key(), err.Error())
 	}
 	// Merge hourly uptime entries that can be merged into daily entries and clean up old uptime entries
@@ -344,6 +412,10 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 		if numberOfUptimeEntries >= uptimeTotalEntriesMergeThreshold {
 			logr.Infof("[sql.InsertEndpointResult] Merging hourly uptime entries for endpoint with key=%s; This is a lot of work, it shouldn't happen too often", ep.Key())
 			if err = s.mergeHourlyUptimeEntriesOlderThanMergeThresholdIntoDailyUptimeEntries(tx, endpointID); err != nil {
+				if isPostgresReadOnlyCandidate(err) {
+					_ = tx.Rollback()
+					return err
+				}
 				logr.Errorf("[sql.InsertEndpointResult] Failed to merge hourly uptime entries for endpoint with key=%s: %s", ep.Key(), err.Error())
 			}
 		}
@@ -357,21 +429,26 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 	} else {
 		if ageOfOldestUptimeEntry > uptimeAgeCleanUpThreshold {
 			if err = s.deleteOldUptimeEntries(tx, endpointID, time.Now().Add(-(uptimeRetention + time.Hour))); err != nil {
+				if isPostgresReadOnlyCandidate(err) {
+					_ = tx.Rollback()
+					return err
+				}
 				logr.Errorf("[sql.InsertEndpointResult] Failed to delete old uptime entries for endpoint with key=%s: %s", ep.Key(), err.Error())
 			}
 		}
 	}
 	if s.writeThroughCache != nil {
-		cacheKeysToRefresh := s.writeThroughCache.GetKeysByPattern(ep.Key()+"*", 0)
+		prefix := s.cacheKeyPrefix(pool.gen)
+		cacheKeysToRefresh := s.writeThroughCache.GetKeysByPattern(prefix+ep.Key()+"*", 0)
 		for _, cacheKey := range cacheKeysToRefresh {
 			s.writeThroughCache.Delete(cacheKey)
-			endpointKey, params, err := extractKeyAndParamsFromCacheKey(cacheKey)
+			endpointKey, params, err := extractKeyAndParamsFromCacheKey(strings.TrimPrefix(cacheKey, prefix))
 			if err != nil {
 				logr.Errorf("[sql.InsertEndpointResult] Silently deleting cache key %s instead of refreshing due to error: %s", cacheKey, err.Error())
 				continue
 			}
 			// Retrieve the endpoint status by key, which will in turn refresh the cache
-			_, _ = s.getEndpointStatusByKey(tx, endpointKey, params)
+			_, _ = s.getEndpointStatusByKeyForGen(tx, pool.gen, endpointKey, params)
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -382,13 +459,23 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 
 // DeleteAllEndpointStatusesNotInKeys removes all rows owned by an endpoint whose key is not within the keys provided
 func (s *Store) DeleteAllEndpointStatusesNotInKeys(keys []string) int {
+	var rows int
+	_ = s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		var err error
+		rows, err = s.deleteAllEndpointStatusesNotInKeysOnce(pool, conn, keys)
+		return err
+	})
+	return rows
+}
+
+func (s *Store) deleteAllEndpointStatusesNotInKeysOnce(pool *managedDB, conn **sql.Conn, keys []string) (int, error) {
 	logr.Debugf("[sql.DeleteAllEndpointStatusesNotInKeys] Called with %d keys", len(keys))
 	var err error
 	var result sql.Result
 	if len(keys) == 0 {
 		// Delete everything
 		logr.Debugf("[sql.DeleteAllEndpointStatusesNotInKeys] No keys provided, deleting all endpoints")
-		result, err = s.db.Exec("DELETE FROM endpoints")
+		result, err = s.execWriteOnConn(pool, conn, "DELETE FROM endpoints")
 	} else {
 		// First check what we're about to delete
 		args := make([]interface{}, 0, len(keys))
@@ -399,9 +486,8 @@ func (s *Store) DeleteAllEndpointStatusesNotInKeys(keys []string) int {
 		}
 		checkQuery = checkQuery[:len(checkQuery)-1] + ")"
 
-		rows, checkErr := s.db.Query(checkQuery, args...)
+		rows, checkErr := s.queryWriteOnConn(pool, conn, checkQuery, args...)
 		if checkErr == nil {
-			defer rows.Close()
 			var deletedKeys []string
 			for rows.Next() {
 				var key string
@@ -409,6 +495,7 @@ func (s *Store) DeleteAllEndpointStatusesNotInKeys(keys []string) int {
 					deletedKeys = append(deletedKeys, key)
 				}
 			}
+			_ = rows.Close()
 			if len(deletedKeys) > 0 {
 				logr.Infof("[sql.DeleteAllEndpointStatusesNotInKeys] Deleting endpoints with keys: %v", deletedKeys)
 			} else {
@@ -421,11 +508,11 @@ func (s *Store) DeleteAllEndpointStatusesNotInKeys(keys []string) int {
 			query += fmt.Sprintf("$%d,", i+1)
 		}
 		query = query[:len(query)-1] + ")" // Remove the last comma and add the closing parenthesis
-		result, err = s.db.Exec(query, args...)
+		result, err = s.execWriteOnConn(pool, conn, query, args...)
 	}
 	if err != nil {
 		logr.Errorf("[sql.DeleteAllEndpointStatusesNotInKeys] Failed to delete rows that do not belong to any of keys=%v: %s", keys, err.Error())
-		return 0
+		return 0, err
 	}
 	if s.writeThroughCache != nil {
 		// It's easier to just wipe out the entire cache than to try to find all keys that are not in the keys list
@@ -435,13 +522,15 @@ func (s *Store) DeleteAllEndpointStatusesNotInKeys(keys []string) int {
 	}
 	// Return number of rows deleted
 	rowsAffects, _ := result.RowsAffected()
-	return int(rowsAffects)
+	return int(rowsAffects), nil
 }
 
 // GetTriggeredEndpointAlert returns whether the triggered alert for the specified endpoint as well as the necessary information to resolve it
 func (s *Store) GetTriggeredEndpointAlert(ep *endpoint.Endpoint, alert *alert.Alert) (exists bool, resolveKey string, numberOfSuccessesInARow int, err error) {
 	//logr.Debugf("[sql.GetTriggeredEndpointAlert] Getting triggered alert with checksum=%s for endpoint with key=%s", alert.Checksum(), ep.Key())
-	err = s.db.QueryRow(
+	pool, release := s.acquireDB()
+	defer release()
+	err = pool.db.QueryRow(
 		"SELECT resolve_key, number_of_successes_in_a_row FROM endpoint_alerts_triggered WHERE endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $1 LIMIT 1) AND configuration_checksum = $2",
 		ep.Key(),
 		alert.Checksum(),
@@ -458,8 +547,14 @@ func (s *Store) GetTriggeredEndpointAlert(ep *endpoint.Endpoint, alert *alert.Al
 // UpsertTriggeredEndpointAlert inserts/updates a triggered alert for an endpoint
 // Used for persistence of triggered alerts across application restarts
 func (s *Store) UpsertTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAlert *alert.Alert) error {
+	return s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		return s.upsertTriggeredEndpointAlertOnce(pool, conn, ep, triggeredAlert)
+	})
+}
+
+func (s *Store) upsertTriggeredEndpointAlertOnce(pool *managedDB, conn **sql.Conn, ep *endpoint.Endpoint, triggeredAlert *alert.Alert) error {
 	//logr.Debugf("[sql.UpsertTriggeredEndpointAlert] Upserting triggered alert with checksum=%s for endpoint with key=%s", triggeredAlert.Checksum(), ep.Key())
-	tx, err := s.db.Begin()
+	tx, err := s.beginWriteTx(pool, conn)
 	if err != nil {
 		return err
 	}
@@ -499,6 +594,7 @@ func (s *Store) UpsertTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAle
 	}
 	if err = tx.Commit(); err != nil {
 		_ = tx.Rollback()
+		return err
 	}
 	return nil
 }
@@ -506,21 +602,33 @@ func (s *Store) UpsertTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAle
 // DeleteTriggeredEndpointAlert deletes a triggered alert for an endpoint
 func (s *Store) DeleteTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAlert *alert.Alert) error {
 	//logr.Debugf("[sql.DeleteTriggeredEndpointAlert] Deleting triggered alert with checksum=%s for endpoint with key=%s", triggeredAlert.Checksum(), ep.Key())
-	_, err := s.db.Exec("DELETE FROM endpoint_alerts_triggered WHERE configuration_checksum = $1 AND endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $2 LIMIT 1)", triggeredAlert.Checksum(), ep.Key())
-	return err
+	return s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		_, err := s.execWriteOnConn(pool, conn, "DELETE FROM endpoint_alerts_triggered WHERE configuration_checksum = $1 AND endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $2 LIMIT 1)", triggeredAlert.Checksum(), ep.Key())
+		return err
+	})
 }
 
 // DeleteAllTriggeredAlertsNotInChecksumsByEndpoint removes all triggered alerts owned by an endpoint whose alert
 // configurations are not provided in the checksums list.
 // This prevents triggered alerts that have been removed or modified from lingering in the database.
 func (s *Store) DeleteAllTriggeredAlertsNotInChecksumsByEndpoint(ep *endpoint.Endpoint, checksums []string) int {
+	var rows int
+	_ = s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		var err error
+		rows, err = s.deleteAllTriggeredAlertsNotInChecksumsByEndpointOnce(pool, conn, ep, checksums)
+		return err
+	})
+	return rows
+}
+
+func (s *Store) deleteAllTriggeredAlertsNotInChecksumsByEndpointOnce(pool *managedDB, conn **sql.Conn, ep *endpoint.Endpoint, checksums []string) (int, error) {
 	//logr.Debugf("[sql.DeleteAllTriggeredAlertsNotInChecksumsByEndpoint] Deleting triggered alerts for endpoint with key=%s that do not belong to any of checksums=%v", ep.Key(), checksums)
 	var err error
 	var result sql.Result
 	if len(checksums) == 0 {
 		// No checksums? Then it means there are no (enabled) alerts configured for that endpoint, so we can get rid of all
 		// persisted triggered alerts for that endpoint
-		result, err = s.db.Exec("DELETE FROM endpoint_alerts_triggered WHERE endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $1 LIMIT 1)", ep.Key())
+		result, err = s.execWriteOnConn(pool, conn, "DELETE FROM endpoint_alerts_triggered WHERE endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $1 LIMIT 1)", ep.Key())
 	} else {
 		args := make([]interface{}, 0, len(checksums)+1)
 		args = append(args, ep.Key())
@@ -532,15 +640,15 @@ func (s *Store) DeleteAllTriggeredAlertsNotInChecksumsByEndpoint(ep *endpoint.En
 			args = append(args, checksums[i])
 		}
 		query = query[:len(query)-1] + ")" // Remove the last comma and add the closing parenthesis
-		result, err = s.db.Exec(query, args...)
+		result, err = s.execWriteOnConn(pool, conn, query, args...)
 	}
 	if err != nil {
 		logr.Errorf("[sql.DeleteAllTriggeredAlertsNotInChecksumsByEndpoint] Failed to delete rows for endpoint with key=%s that do not belong to any of checksums=%v: %s", ep.Key(), checksums, err.Error())
-		return 0
+		return 0, err
 	}
 	// Return number of rows deleted
 	rowsAffects, _ := result.RowsAffected()
-	return int(rowsAffects)
+	return int(rowsAffects), nil
 }
 
 // HasEndpointStatusNewerThan checks whether an endpoint has a status newer than the provided timestamp
@@ -548,8 +656,10 @@ func (s *Store) HasEndpointStatusNewerThan(key string, timestamp time.Time) (boo
 	if timestamp.IsZero() {
 		return false, errors.New("timestamp is zero")
 	}
+	pool, release := s.acquireDB()
+	defer release()
 	var count int
-	err := s.db.QueryRow(
+	err := pool.db.QueryRow(
 		"SELECT COUNT(*) FROM endpoint_results WHERE endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $1 LIMIT 1) AND timestamp > $2",
 		key,
 		timestamp.UTC(),
@@ -563,7 +673,10 @@ func (s *Store) HasEndpointStatusNewerThan(key string, timestamp time.Time) (boo
 
 // Clear deletes everything from the store
 func (s *Store) Clear() {
-	_, _ = s.db.Exec("DELETE FROM endpoints")
+	_ = s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		_, err := s.execWriteOnConn(pool, conn, "DELETE FROM endpoints")
+		return err
+	})
 	if s.writeThroughCache != nil {
 		_ = s.writeThroughCache.DeleteKeysByPattern("*")
 	}
@@ -576,7 +689,28 @@ func (s *Store) Save() error {
 
 // Close the database handle
 func (s *Store) Close() {
-	_ = s.db.Close()
+	s.dbMu.Lock()
+	s.closed = true
+	cancelLifecycle := s.closeCancel
+	pool := s.dbPool
+	db := s.db
+	retired := make([]*managedDB, 0, len(s.retiredPools))
+	for r := range s.retiredPools {
+		retired = append(retired, r)
+	}
+	s.retiredPools = nil
+	s.dbMu.Unlock()
+	if cancelLifecycle != nil {
+		cancelLifecycle()
+	}
+	if pool != nil {
+		pool.forceClose()
+	} else if db != nil {
+		_ = db.Close()
+	}
+	for _, r := range retired {
+		r.forceClose()
+	}
 	if s.writeThroughCache != nil {
 		// Clear the cache too. If the store's been closed, we don't want to keep the cache around.
 		_ = s.writeThroughCache.DeleteKeysByPattern("*")
@@ -714,9 +848,13 @@ func (s *Store) getAllEndpointKeys(tx *sql.Tx) (keys []string, err error) {
 }
 
 func (s *Store) getEndpointStatusByKey(tx *sql.Tx, key string, parameters *paging.EndpointStatusParams) (*endpoint.Status, error) {
+	return s.getEndpointStatusByKeyForGen(tx, s.currentPoolGen(), key, parameters)
+}
+
+func (s *Store) getEndpointStatusByKeyForGen(tx *sql.Tx, poolGen uint64, key string, parameters *paging.EndpointStatusParams) (*endpoint.Status, error) {
 	var cacheKey string
 	if s.writeThroughCache != nil {
-		cacheKey = generateCacheKey(key, parameters)
+		cacheKey = s.scopedCacheKey(poolGen, key, parameters)
 		if cachedEndpointStatus, exists := s.writeThroughCache.Get(cacheKey); exists {
 			if castedCachedEndpointStatus, ok := cachedEndpointStatus.(*endpoint.Status); ok {
 				return castedCachedEndpointStatus, nil
@@ -738,7 +876,7 @@ func (s *Store) getEndpointStatusByKey(tx *sql.Tx, key string, parameters *pagin
 			logr.Errorf("[sql.getEndpointStatusByKey] Failed to retrieve results for key=%s: %s", key, err.Error())
 		}
 	}
-	if s.writeThroughCache != nil {
+	if s.writeThroughCache != nil && s.currentPoolGen() == poolGen {
 		s.writeThroughCache.SetWithTTL(cacheKey, endpointStatus, cacheTTL)
 	}
 	return endpointStatus, nil
@@ -1166,7 +1304,9 @@ func extractKeyAndParamsFromCacheKey(cacheKey string) (string, *paging.EndpointS
 
 // GetAllSuiteStatuses returns all monitored suite statuses
 func (s *Store) GetAllSuiteStatuses(params *paging.SuiteStatusParams) ([]*suite.Status, error) {
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -1233,7 +1373,9 @@ func (s *Store) GetAllSuiteStatuses(params *paging.SuiteStatusParams) ([]*suite.
 
 // GetSuiteStatusByKey returns the suite status for a given key
 func (s *Store) GetSuiteStatusByKey(key string, params *paging.SuiteStatusParams) (*suite.Status, error) {
-	tx, err := s.db.Begin()
+	pool, release := s.acquireDB()
+	defer release()
+	tx, err := pool.db.Begin()
 	if err != nil {
 		return nil, err
 	}
@@ -1290,7 +1432,13 @@ func (s *Store) GetSuiteStatusByKey(key string, params *paging.SuiteStatusParams
 
 // InsertSuiteResult adds the observed result for the specified suite into the store
 func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
-	tx, err := s.db.Begin()
+	return s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		return s.insertSuiteResultOnce(pool, conn, su, result)
+	})
+}
+
+func (s *Store) insertSuiteResultOnce(pool *managedDB, conn **sql.Conn, su *suite.Suite, result *suite.Result) error {
+	tx, err := s.beginWriteTx(pool, conn)
 	if err != nil {
 		return err
 	}
@@ -1339,6 +1487,9 @@ func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
 			if errors.Is(err, common.ErrEndpointNotFound) {
 				// Endpoint doesn't exist, create it
 				if epID, err = s.insertEndpoint(tx, ep); err != nil {
+					if isPostgresReadOnlyCandidate(err) {
+						return err
+					}
 					logr.Errorf("[sql.InsertSuiteResult] Failed to create endpoint %s: %s", epResult.Name, err.Error())
 					continue
 				}
@@ -1350,6 +1501,9 @@ func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
 		// InsertEndpointResult the endpoint result with suite linkage
 		err = s.insertEndpointResultWithSuiteID(tx, epID, epResult, &suiteResultID)
 		if err != nil {
+			if isPostgresReadOnlyCandidate(err) {
+				return err
+			}
 			logr.Errorf("[sql.InsertSuiteResult] Failed to insert endpoint result for %s: %s", epResult.Name, err.Error())
 		}
 	}
@@ -1360,6 +1514,9 @@ func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
 	} else {
 		if numberOfResults > int64(s.maximumNumberOfResults+resultsAboveMaximumCleanUpThreshold) {
 			if err = s.deleteOldSuiteResults(tx, suiteID); err != nil {
+				if isPostgresReadOnlyCandidate(err) {
+					return err
+				}
 				logr.Errorf("[sql.InsertSuiteResult] Failed to delete old results for suite with key=%s: %s", su.Key(), err.Error())
 			}
 		}
@@ -1372,17 +1529,27 @@ func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
 
 // DeleteAllSuiteStatusesNotInKeys removes all suite statuses that are not within the keys provided
 func (s *Store) DeleteAllSuiteStatusesNotInKeys(keys []string) int {
+	var rows int
+	_ = s.withWriteConn(func(pool *managedDB, conn **sql.Conn) error {
+		var err error
+		rows, err = s.deleteAllSuiteStatusesNotInKeysOnce(pool, conn, keys)
+		return err
+	})
+	return rows
+}
+
+func (s *Store) deleteAllSuiteStatusesNotInKeysOnce(pool *managedDB, conn **sql.Conn, keys []string) (int, error) {
 	logr.Debugf("[sql.DeleteAllSuiteStatusesNotInKeys] Called with %d keys", len(keys))
 	if len(keys) == 0 {
 		// Delete all suites
 		logr.Debugf("[sql.DeleteAllSuiteStatusesNotInKeys] No keys provided, deleting all suites")
-		result, err := s.db.Exec("DELETE FROM suites")
+		result, err := s.execWriteOnConn(pool, conn, "DELETE FROM suites")
 		if err != nil {
 			logr.Errorf("[sql.DeleteAllSuiteStatusesNotInKeys] Failed to delete all suites: %s", err.Error())
-			return 0
+			return 0, err
 		}
 		rowsAffected, _ := result.RowsAffected()
-		return int(rowsAffected)
+		return int(rowsAffected), nil
 	}
 	args := make([]interface{}, 0, len(keys))
 	query := "DELETE FROM suites WHERE suite_key NOT IN ("
@@ -1403,9 +1570,8 @@ func (s *Store) DeleteAllSuiteStatusesNotInKeys(keys []string) int {
 		checkQuery += fmt.Sprintf("$%d", i+1)
 	}
 	checkQuery += ")"
-	rows, err := s.db.Query(checkQuery, args...)
+	rows, err := s.queryWriteOnConn(pool, conn, checkQuery, args...)
 	if err == nil {
-		defer rows.Close()
 		var deletedKeys []string
 		for rows.Next() {
 			var key string
@@ -1413,17 +1579,18 @@ func (s *Store) DeleteAllSuiteStatusesNotInKeys(keys []string) int {
 				deletedKeys = append(deletedKeys, key)
 			}
 		}
+		_ = rows.Close()
 		if len(deletedKeys) > 0 {
 			logr.Infof("[sql.DeleteAllSuiteStatusesNotInKeys] Deleting suites with keys: %v", deletedKeys)
 		}
 	}
-	result, err := s.db.Exec(query, args...)
+	result, err := s.execWriteOnConn(pool, conn, query, args...)
 	if err != nil {
 		logr.Errorf("[sql.DeleteAllSuiteStatusesNotInKeys] Failed to delete suites: %s", err.Error())
-		return 0
+		return 0, err
 	}
 	rowsAffected, _ := result.RowsAffected()
-	return int(rowsAffected)
+	return int(rowsAffected), nil
 }
 
 // Suite helper methods
