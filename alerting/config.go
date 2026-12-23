@@ -41,6 +41,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/slack"
 	"github.com/TwiN/gatus/v5/alerting/provider/splunk"
 	"github.com/TwiN/gatus/v5/alerting/provider/squadcast"
+	"github.com/TwiN/gatus/v5/alerting/provider/teampager"
 	"github.com/TwiN/gatus/v5/alerting/provider/teams"
 	"github.com/TwiN/gatus/v5/alerting/provider/teamsworkflows"
 	"github.com/TwiN/gatus/v5/alerting/provider/telegram"
@@ -158,6 +159,9 @@ type Config struct {
 
 	// Squadcast is the configuration for the squadcast alerting provider
 	Squadcast *squadcast.AlertProvider `yaml:"squadcast,omitempty"`
+
+	// TeamPager is the configuration for the teampager alerting provider
+	TeamPager *teampager.AlertProvider `yaml:"teampager,omitempty"`
 
 	// Teams is the configuration for the teams alerting provider
 	Teams *teams.AlertProvider `yaml:"teams,omitempty"`

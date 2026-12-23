@@ -90,6 +90,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring Slack alerts](#configuring-slack-alerts)
     - [Configuring Splunk alerts](#configuring-splunk-alerts)
     - [Configuring Squadcast alerts](#configuring-squadcast-alerts)
+    - [Configuring TeamPager alerts](#configuring-teampager-alerts)
     - [Configuring Teams alerts *(Deprecated)*](#configuring-teams-alerts-deprecated)
     - [Configuring Teams Workflow alerts](#configuring-teams-workflow-alerts)
     - [Configuring Telegram alerts](#configuring-telegram-alerts)
@@ -884,6 +885,7 @@ endpoints:
 | `alerting.slack`           | Configuration for alerts of type `slack`. <br />See [Configuring Slack alerts](#configuring-slack-alerts).                              | `{}`    |
 | `alerting.splunk`          | Configuration for alerts of type `splunk`. <br />See [Configuring Splunk alerts](#configuring-splunk-alerts).                           | `{}`    |
 | `alerting.squadcast`       | Configuration for alerts of type `squadcast`. <br />See [Configuring Squadcast alerts](#configuring-squadcast-alerts).                  | `{}`    |
+| `alerting.teampager`       | Configuration for alerts of type `teampager`. <br />See [Configuring TeamPager alerts](#configuring-teampager-alerts).                  | `{}`    |
 | `alerting.teams`           | Configuration for alerts of type `teams`. *(Deprecated)* <br />See [Configuring Teams alerts](#configuring-teams-alerts-deprecated).    | `{}`    |
 | `alerting.teams-workflows` | Configuration for alerts of type `teams-workflows`. <br />See [Configuring Teams Workflow alerts](#configuring-teams-workflow-alerts).  | `{}`    |
 | `alerting.telegram`        | Configuration for alerts of type `telegram`. <br />See [Configuring Telegram alerts](#configuring-telegram-alerts).                     | `{}`    |
@@ -2333,6 +2335,40 @@ endpoints:
       - "[STATUS] == 200"
     alerts:
       - type: squadcast
+        send-on-resolved: true
+```
+
+
+#### Configuring TeamPager alerts
+
+[TeamPager](https://www.teampager.io) is an on-call paging service: schedules, escalation chains, and notifications by email, chat apps and phone call.
+Gatus sends one page per endpoint while it is failing. When `send-on-resolved` is enabled, the page is resolved in TeamPager when the endpoint recovers.
+The page is identified by the endpoint's group and name: renaming either starts a new page, so resolve the previous one in TeamPager.
+
+| Parameter                              | Description                                                                                                         | Default       |
+|:---------------------------------------|:--------------------------------------------------------------------------------------------------------------------|:--------------|
+| `alerting.teampager`                   | Configuration for alerts of type `teampager`                                                                        | `{}`          |
+| `alerting.teampager.webhook-url`       | TeamPager webhook URL (`https://`), from **Organization > Integrations**. It may include `?scheduleId=` to page a specific board | Required `""` |
+| `alerting.teampager.webhook-key`       | TeamPager webhook secret (`tpwh_...`), sent in the `X-Webhook-Key` header                                           | Required `""` |
+| `alerting.teampager.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)                          | N/A           |
+| `alerting.teampager.overrides`         | List of overrides that may be prioritized over the default configuration                                            | `[]`          |
+| `alerting.teampager.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration                                 | `""`          |
+| `alerting.teampager.overrides[].*`     | See `alerting.teampager.*` parameters                                                                               | `{}`          |
+
+```yaml
+alerting:
+  teampager:
+    webhook-url: "https://hooks.teampager.io/webhooks/YOUR_ORG_ID"
+    webhook-key: "${TEAMPAGER_WEBHOOK_KEY}"
+
+endpoints:
+  - name: website
+    url: "https://twin.sh/health"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: teampager
         send-on-resolved: true
 ```
 

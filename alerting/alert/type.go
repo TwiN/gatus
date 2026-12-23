@@ -110,6 +110,9 @@ const (
 	// TypeSquadcast is the Type for the squadcast alerting provider
 	TypeSquadcast Type = "squadcast"
 
+	// TypeTeamPager is the Type for the teampager alerting provider
+	TypeTeamPager Type = "teampager"
+
 	// TypeTeams is the Type for the teams alerting provider
 	TypeTeams Type = "teams"
 
