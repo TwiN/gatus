@@ -1,14 +1,17 @@
 package api
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/TwiN/gatus/v5/config"
 	"github.com/TwiN/gatus/v5/config/endpoint"
+	"github.com/TwiN/gatus/v5/config/remote"
 	"github.com/TwiN/gatus/v5/storage"
 	"github.com/TwiN/gatus/v5/storage/store"
 	"github.com/TwiN/gatus/v5/watchdog"
@@ -227,5 +230,80 @@ func TestEndpointStatuses(t *testing.T) {
 				t.Errorf("expected:\n %s\n\ngot:\n %s", scenario.ExpectedBody, string(body))
 			}
 		})
+	}
+}
+
+// TestEndpointStatusFromRemoteInstance covers https://github.com/TwiN/gatus/issues/1526:
+// endpoints merged in from a remote instance were listed with a prefixed name
+// but an unprefixed key, and opening their details hit the local store and
+// returned 404 instead of the remote instance's status.
+func TestEndpointStatusFromRemoteInstance(t *testing.T) {
+	defer store.Get().Clear()
+	defer cache.Clear()
+	remoteServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/endpoints/statuses":
+			_, _ = w.Write([]byte(`[{"name":"frontend","group":"core","key":"core_frontend","results":[{"success":true}]}]`))
+		case "/api/v1/endpoints/core_frontend/statuses":
+			if r.URL.Query().Get("page") != "1" || r.URL.Query().Get("pageSize") != "50" {
+				t.Errorf("expected pagination to be forwarded, got %s", r.URL.RawQuery)
+			}
+			_, _ = w.Write([]byte(`{"name":"frontend","group":"core","key":"core_frontend","results":[{"success":true}]}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer remoteServer.Close()
+	cfg := &config.Config{
+		Metrics: true,
+		Storage: &storage.Config{
+			MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
+			MaximumNumberOfEvents:  storage.DefaultMaximumNumberOfEvents,
+		},
+		Remote: &remote.Config{
+			Instances: []remote.Instance{
+				{EndpointPrefix: "remote-", URL: remoteServer.URL + "/api/v1/endpoints/statuses"},
+			},
+		},
+	}
+	router := New(cfg).Router()
+
+	// The list must expose the remote endpoint under its prefixed key.
+	listResponse, err := router.Test(httptest.NewRequest("GET", "/api/v1/endpoints/statuses", http.NoBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listResponse.Body.Close()
+	listBody, _ := io.ReadAll(listResponse.Body)
+	if !strings.Contains(string(listBody), `"name":"remote-frontend"`) || !strings.Contains(string(listBody), `"key":"core_remote-frontend"`) {
+		t.Errorf("expected remote endpoint to be listed with prefixed name and key, got %s", listBody)
+	}
+
+	// Opening the details of that key must proxy to the remote instance.
+	detailsResponse, err := router.Test(httptest.NewRequest("GET", "/api/v1/endpoints/core_remote-frontend/statuses?page=1&pageSize=50", http.NoBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detailsResponse.Body.Close()
+	if detailsResponse.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for remote endpoint details, got %d", detailsResponse.StatusCode)
+	}
+	var details endpoint.Status
+	if err := json.NewDecoder(detailsResponse.Body).Decode(&details); err != nil {
+		t.Fatal(err)
+	}
+	if details.Name != "remote-frontend" || details.Key != "core_remote-frontend" || len(details.Results) != 1 || !details.Results[0].Success {
+		t.Errorf("unexpected remote endpoint details: %+v", details)
+	}
+
+	// A key that no remote instance owns must still 404.
+	unknownResponse, err := router.Test(httptest.NewRequest("GET", "/api/v1/endpoints/core_unknown/statuses", http.NoBody))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unknownResponse.Body.Close()
+	if unknownResponse.StatusCode != http.StatusNotFound {
+		t.Errorf("expected 404 for unknown endpoint, got %d", unknownResponse.StatusCode)
 	}
 }
