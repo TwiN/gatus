@@ -2343,6 +2343,7 @@ endpoints:
 
 [TeamPager](https://www.teampager.io) is an on-call paging service: schedules, escalation chains, and notifications by email, chat apps and phone call.
 Gatus sends one page per endpoint while it is failing. When `send-on-resolved` is enabled, the page is resolved in TeamPager when the endpoint recovers.
+The page is identified by the endpoint's group and name: renaming either starts a new page, so resolve the previous one in TeamPager.
 
 | Parameter                              | Description                                                                                                         | Default       |
 |:---------------------------------------|:--------------------------------------------------------------------------------------------------------------------|:--------------|

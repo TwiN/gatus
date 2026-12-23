@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -251,6 +253,28 @@ func TestAlertProvider_SendWithGroupOverride(t *testing.T) {
 	}
 	if captured.URL.String() != testWebhookURL || captured.Header.Get("X-Webhook-Key") != testWebhookKey {
 		t.Errorf("expected the default config to be used for another group, got %s", captured.URL.String())
+	}
+}
+
+func TestTruncateMessage(t *testing.T) {
+	if got := truncateMessage("short"); got != "short" {
+		t.Errorf("expected a short message to be unchanged, got %q", got)
+	}
+	exact := strings.Repeat("a", maxMessageBytes)
+	if got := truncateMessage(exact); got != exact {
+		t.Error("expected a message of exactly maxMessageBytes to be unchanged")
+	}
+	// A multi-byte character straddles the limit, and must not be split
+	long := strings.Repeat("a", maxMessageBytes-5) + strings.Repeat("✗", 10)
+	got := truncateMessage(long)
+	if len(got) > maxMessageBytes {
+		t.Errorf("expected at most %d bytes, got %d", maxMessageBytes, len(got))
+	}
+	if !utf8.ValidString(got) {
+		t.Error("expected the truncated message to be valid UTF-8")
+	}
+	if !strings.HasSuffix(got, "\n…") {
+		t.Error("expected the truncated message to end with the truncation marker")
 	}
 }
 

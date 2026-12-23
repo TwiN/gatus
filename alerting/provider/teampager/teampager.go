@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"unicode/utf8"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -21,6 +22,10 @@ var (
 	ErrWebhookKeyNotSet       = errors.New("webhook-key not set")
 	ErrDuplicateGroupOverride = errors.New("duplicate group override")
 )
+
+// maxMessageBytes caps the message sent to TeamPager, so that an endpoint with a very long description or many
+// conditions still produces a page instead of a rejected request
+const maxMessageBytes = 64 * 1024
 
 type Config struct {
 	WebhookURL string `yaml:"webhook-url"` // TeamPager incoming webhook URL (Organization → Integrations), may include ?scheduleId=
@@ -153,7 +158,7 @@ func (provider *AlertProvider) buildRequestBody(ep *endpoint.Endpoint, alert *al
 	}
 	body := Body{
 		Summary:  summary,
-		Message:  message,
+		Message:  truncateMessage(message),
 		DedupKey: fmt.Sprintf("gatus-%s", ep.Key()),
 		Status:   status,
 	}
@@ -162,6 +167,19 @@ func (provider *AlertProvider) buildRequestBody(ep *endpoint.Endpoint, alert *al
 		return nil, err
 	}
 	return bodyAsJSON, nil
+}
+
+// truncateMessage shortens message to at most maxMessageBytes without splitting a UTF-8 character
+func truncateMessage(message string) string {
+	if len(message) <= maxMessageBytes {
+		return message
+	}
+	const marker = "\n…"
+	cut := maxMessageBytes - len(marker)
+	for cut > 0 && !utf8.RuneStart(message[cut]) {
+		cut--
+	}
+	return message[:cut] + marker
 }
 
 // GetDefaultAlert returns the provider's default alert configuration
