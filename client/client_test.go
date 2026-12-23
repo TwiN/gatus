@@ -1,6 +1,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/tls"
 	"errors"
@@ -29,7 +30,9 @@ func isIgnorableNetworkTestError(err error) bool {
 	errString := err.Error()
 	return strings.Contains(errString, "no such host") ||
 		strings.Contains(errString, "connection reset by peer") ||
+		strings.Contains(errString, "connection refused") ||
 		strings.Contains(errString, "i/o timeout") ||
+		strings.Contains(errString, "context deadline exceeded") ||
 		strings.Contains(errString, "server misbehaving")
 }
 
@@ -80,34 +83,60 @@ func TestRdapQuery(t *testing.T) {
 	}
 }
 
+// getDomainExpirationWithRetry retries on transient network errors (e.g. a momentarily
+// unreachable whois/RDAP server) before giving up, since those errors are not indicative of a bug.
+func getDomainExpirationWithRetry(t *testing.T, hostname string) (time.Duration, error) {
+	t.Helper()
+	var domainExpiration time.Duration
+	var err error
+	for attempt := 0; attempt < 3; attempt++ {
+		domainExpiration, err = GetDomainExpiration(hostname)
+		if !isIgnorableNetworkTestError(err) {
+			return domainExpiration, err
+		}
+		time.Sleep(time.Duration(attempt+1) * 2 * time.Second)
+	}
+	return domainExpiration, err
+}
+
 func TestGetDomainExpiration(t *testing.T) {
 	t.Parallel()
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Fatalf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
 	// Hack to pretend like the domain is expiring in 1 hour, which should trigger a refresh
 	whoisExpirationDateCache.SetWithTTL("gatus.io", time.Now().Add(time.Hour), 25*time.Hour)
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
 	// Make sure the refresh works when the ttl is <24 hours
 	whoisExpirationDateCache.SetWithTTL("gatus.io", time.Now().Add(35*time.Hour), 23*time.Hour)
-	if domainExpiration, err := GetDomainExpiration("gatus.io"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "gatus.io"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0")
 	}
 	// .net domain: should succeed via RDAP or WHOIS fallback (#1570)
-	if domainExpiration, err := GetDomainExpiration("google.net"); err != nil {
+	if domainExpiration, err := getDomainExpirationWithRetry(t, "google.net"); isIgnorableNetworkTestError(err) {
+		t.Skipf("skipping due to persistent transient network error: %v", err)
+	} else if err != nil {
 		t.Errorf("expected error to be nil for .net domain, but got: `%s`", err)
 	} else if domainExpiration <= 0 {
 		t.Error("expected domain expiration to be higher than 0 for .net domain")
@@ -247,6 +276,104 @@ func TestCanPerformStartTLS(t *testing.T) {
 			}
 			if connected != tt.wantConnected {
 				t.Errorf("CanPerformStartTLS() connected=%v, wantConnected=%v", connected, tt.wantConnected)
+			}
+		})
+	}
+}
+
+func TestCanPerformStartTLSWithIMAP(t *testing.T) {
+	// Borrow the self-signed certificate of an httptest TLS server for the fake IMAP server
+	httpsServer := httptest.NewTLSServer(http.NotFoundHandler())
+	defer httpsServer.Close()
+	tests := []struct {
+		name             string
+		starttlsResponse string
+		wantConnected    bool
+	}{
+		{name: "starttls accepted", starttlsResponse: "a1 OK Begin TLS negotiation now\r\n", wantConnected: true},
+		{name: "starttls rejected", starttlsResponse: "a1 BAD STARTTLS not supported\r\n", wantConnected: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				conn.Write([]byte("* OK [CAPABILITY IMAP4rev1 STARTTLS] Dovecot ready.\r\n"))
+				if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
+					return
+				}
+				conn.Write([]byte(tt.starttlsResponse))
+				if tt.wantConnected {
+					tls.Server(conn, httpsServer.TLS).Handshake()
+				}
+			}()
+			connected, certificate, err := CanPerformStartTLS(listener.Addr().String(), &Config{Insecure: true, Timeout: 5 * time.Second})
+			if connected != tt.wantConnected {
+				t.Errorf("CanPerformStartTLS() connected=%v, wantConnected=%v, err=%v", connected, tt.wantConnected, err)
+			}
+			if tt.wantConnected && certificate == nil {
+				t.Error("expected a certificate")
+			}
+			if !tt.wantConnected && err == nil {
+				t.Error("expected an error")
+			}
+		})
+	}
+}
+
+func TestCanPerformStartTLSWithSilentServer(t *testing.T) {
+	scenarios := []struct {
+		name   string
+		config *Config
+	}{
+		{name: "default-dialer", config: &Config{Timeout: 500 * time.Millisecond}},
+		// The resolver itself is never queried since the address is an IP, but this exercises the custom dialer
+		{name: "custom-dns-resolver", config: &Config{Timeout: 500 * time.Millisecond, DNSResolver: "tcp://127.0.0.1:53"}},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			// A server that accepts the TCP connection but never sends the SMTP greeting
+			listener, err := net.Listen("tcp", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			closed := make(chan struct{})
+			go func() {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				defer conn.Close()
+				// Block until the client gives up and closes the connection
+				_, _ = io.Copy(io.Discard, conn)
+				close(closed)
+			}()
+			done := make(chan error, 1)
+			go func() {
+				_, _, err := CanPerformStartTLS(listener.Addr().String(), scenario.config)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err == nil {
+					t.Error("expected an error, got none")
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("CanPerformStartTLS did not respect the client timeout")
+			}
+			select {
+			case <-closed:
+			case <-time.After(5 * time.Second):
+				t.Error("CanPerformStartTLS did not close the connection")
 			}
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -341,6 +342,28 @@ func TestConfig_IsUnderMaintenance(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConfig_MaintenanceEndsDuringStartHour(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// At 00:15 UTC, yesterday's 24-hour window still has 15 minutes left.
+		time.Sleep(15 * time.Minute)
+		cfg := Config{
+			Start:    "00:30",
+			Duration: 24 * time.Hour,
+			Every:    []string{time.Now().UTC().AddDate(0, 0, -1).Weekday().String()},
+		}
+		if err := cfg.ValidateAndSetDefaults(); err != nil {
+			t.Fatal(err)
+		}
+		if !cfg.IsUnderMaintenance() {
+			t.Error("expected yesterday's maintenance window to still be active")
+		}
+		time.Sleep(16 * time.Minute)
+		if cfg.IsUnderMaintenance() {
+			t.Error("expected yesterday's maintenance window to have ended")
+		}
+	})
 }
 
 func normalizeHour(hour int) int {
