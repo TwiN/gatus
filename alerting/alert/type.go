@@ -26,6 +26,9 @@ const (
 	// TypeEmail is the Type for the email alerting provider
 	TypeEmail Type = "email"
 
+	// TypeFarazSMS is the Type for the farazsms alerting provider
+	TypeFarazSMS Type = "farazsms"
+
 	// TypeGitHub is the Type for the github alerting provider
 	TypeGitHub Type = "github"
 
