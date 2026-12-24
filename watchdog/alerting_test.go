@@ -686,9 +686,9 @@ func verify(t *testing.T, ep *endpoint.Endpoint, expectedNumberOfFailuresInARow,
 
 // TestHandleAlertingOnExternalEndpointConversionPreservesReminderInterval pins
 // the external-endpoint flow, which runs alerting against a ToEndpoint() copy
-// per heartbeat tick / pushed result (#1765): the copy must carry
-// LastReminderSent over, and the caller must sync it back, or every tick sees
-// a zero clock and re-sends the alert regardless of minimum-reminder-interval.
+// per heartbeat tick / pushed result (#1765): the copy must share the alerts,
+// LastReminderSent included, or every tick sees a zero clock and re-sends the
+// alert regardless of minimum-reminder-interval.
 func TestHandleAlertingOnExternalEndpointConversionPreservesReminderInterval(t *testing.T) {
 	_ = os.Setenv("MOCK_ALERT_PROVIDER", "true")
 	defer os.Clearenv()
@@ -721,31 +721,28 @@ func TestHandleAlertingOnExternalEndpointConversionPreservesReminderInterval(t *
 	converted := ee.ToEndpoint()
 	HandleAlerting(converted, &endpoint.Result{Success: false}, cfg.Alerting)
 	ee.NumberOfFailuresInARow = converted.NumberOfFailuresInARow
-	ee.LastReminderSent = converted.LastReminderSent
 
 	if !ee.Alerts[0].Triggered {
 		t.Fatal("the alert should have triggered")
 	}
-	if ee.LastReminderSent.IsZero() {
-		t.Fatal("the initial alert should have stamped LastReminderSent on the external endpoint")
+	if ee.Alerts[0].LastReminderSent.IsZero() {
+		t.Fatal("the initial alert should have stamped LastReminderSent on the alert of the external endpoint")
 	}
 
 	// A tick 30m later — below the 1h minimum-reminder-interval — must not
 	// refresh the clock (no reminder sent).
-	ee.LastReminderSent = time.Now().Add(-30 * time.Minute)
+	ee.Alerts[0].LastReminderSent = time.Now().Add(-30 * time.Minute)
 	converted = ee.ToEndpoint()
 	HandleAlerting(converted, &endpoint.Result{Success: false}, cfg.Alerting)
-	ee.LastReminderSent = converted.LastReminderSent
-	if time.Since(ee.LastReminderSent) < 25*time.Minute {
+	if time.Since(ee.Alerts[0].LastReminderSent) < 25*time.Minute {
 		t.Fatal("a reminder was sent before minimum-reminder-interval elapsed")
 	}
 
 	// A tick 2h later must send the reminder and refresh the clock.
-	ee.LastReminderSent = time.Now().Add(-2 * time.Hour)
+	ee.Alerts[0].LastReminderSent = time.Now().Add(-2 * time.Hour)
 	converted = ee.ToEndpoint()
 	HandleAlerting(converted, &endpoint.Result{Success: false}, cfg.Alerting)
-	ee.LastReminderSent = converted.LastReminderSent
-	if time.Since(ee.LastReminderSent) > time.Minute {
+	if time.Since(ee.Alerts[0].LastReminderSent) > time.Minute {
 		t.Fatal("the overdue reminder should have refreshed LastReminderSent")
 	}
 }
