@@ -835,11 +835,13 @@ func TestCheckSSHIdentification(t *testing.T) {
 	}{
 		{name: "valid-banner", banner: "SSH-2.0-OpenSSH_9.6\r\n"},
 		{name: "valid-banner-without-newline", banner: "SSH-2.0-OpenSSH_9.6"},
+		{name: "valid-banner-with-comment-without-newline", banner: "SSH-2.0-OpenSSH_9.6 Ubuntu"},
 		{name: "lines-before-identification", banner: "Welcome\r\nAuthorized use only\r\nSSH-2.0-OpenSSH_9.6\r\n"},
 		{name: "http-response", banner: "HTTP/1.1 400 Bad Request\r\n", expectError: true},
 		{name: "arbitrary-data", banner: "hello", expectError: true},
 		{name: "too-short", banner: "SS", expectError: true},
 		{name: "empty", banner: "", expectError: true},
+		{name: "line-longer-than-limit", banner: strings.Repeat("a", 9000) + "\r\nSSH-2.0-OpenSSH_9.6\r\n", expectError: true},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.name, func(t *testing.T) {
