@@ -328,6 +328,8 @@ func TestFormatDescription(t *testing.T) {
 		{Name: "html", Description: `<b>a</b> & "c"`, Expected: "&lt;b&gt;a&lt;/b&gt; &amp; &#34;c&#34;"},
 		{Name: "bold", Description: "is *down* now", Expected: "is <b>down</b> now"},
 		{Name: "italic", Description: "is _down_ now", Expected: "is <i>down</i> now"},
+		{Name: "identifier-before-italics", Description: "disk_usage is _high_", Expected: "disk_usage is <i>high</i>"},
+		{Name: "identifier-in-italics", Description: "_节点_2_down_", Expected: "<i>节点_2_down</i>"},
 		{Name: "code", Description: "run `a_b *c* <d>`", Expected: "run <code>a_b *c* &lt;d&gt;</code>"},
 		{Name: "pre", Description: "run\n```\na `b`\nc_d_e\n```", Expected: "run\n<pre>a `b`\nc_d_e\n</pre>"},
 		{Name: "link", Description: "see [the_run_book](https://example.org/a_b_c?d=1&e=2)", Expected: `see <a href="https://example.org/a_b_c?d=1&amp;e=2">the_run_book</a>`},
@@ -343,7 +345,13 @@ func TestFormatDescription(t *testing.T) {
 		{Name: "pre-language", Description: "```go\r\nif a < b {}\r\n```", Expected: "<pre><code class=\"language-go\">if a &lt; b {}\r\n</code></pre>"},
 		{Name: "pre-blank-lines", Description: "```\n\nfirst\n\n```", Expected: "<pre>\nfirst\n\n</pre>"},
 		{Name: "pre-lfcr", Description: "```\n\rfirst\n```", Expected: "<pre>first\n</pre>"},
-		{Name: "malformed-after-entity", Description: "<b> *check* unclosed _", Expected: "&lt;b&gt; *check* unclosed _"},
+		{Name: "unmatched-underscore", Description: "disk_usage is *high*, see [runbook](https://example.org/)", Expected: `disk_usage is <b>high</b>, see <a href="https://example.org/">runbook</a>`},
+		{Name: "underscore-in-url", Description: "disk_usage [runbook](https://example.org/a_b)", Expected: `disk_usage <a href="https://example.org/a_b">runbook</a>`},
+		{Name: "asterisk-in-code", Description: "*warn `a*b`", Expected: "*warn <code>a*b</code>"},
+		{Name: "bold-condition", Description: "*[STATUS] == 200*", Expected: "<b>[STATUS] == 200</b>"},
+		{Name: "unclosed-bracket-before-link", Description: "[broken [guide](https://example.org/)", Expected: `[broken <a href="https://example.org/">guide</a>`},
+		{Name: "malformed-after-entity", Description: "<b> *check* unclosed _", Expected: "&lt;b&gt; <b>check</b> unclosed _"},
+		{Name: "unclosed-fence", Description: "```go\n*check*", Expected: "```go\n<b>check</b>"},
 		{Name: "incomplete-link", Description: "[broken](https://example.org", Expected: "[broken](https://example.org"},
 	}
 	for _, scenario := range scenarios {

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -192,58 +194,113 @@ const markdownMarkers = "*_`["
 // formatDescription translates the non-nesting Markdown supported by Telegram.
 // https://core.telegram.org/bots/api#markdown-style
 func formatDescription(description string) string {
-	escaped := html.EscapeString(description)
 	var out strings.Builder
-	text := escaped
+	text := html.EscapeString(description)
 	for {
-		i := strings.IndexAny(text, markdownMarkers+"\\")
+		i := markerIndex(text, markdownMarkers+"\\")
 		if i < 0 {
 			out.WriteString(text)
 			return out.String()
 		}
 		out.WriteString(text[:i])
-		entity, rest, ok := formatEntity(text[i:])
-		if !ok {
-			return escaped // Keep malformed descriptions readable.
-		}
+		entity, rest := formatEntity(text[i:])
 		out.WriteString(entity)
 		text = rest
 	}
 }
 
-// formatEntity consumes one complete entity starting at its opening marker.
-func formatEntity(text string) (entity, rest string, ok bool) {
-	if text[0] == '\\' {
+func formatEntity(text string) (string, string) {
+	switch text[0] {
+	case '\\':
 		if len(text) > 1 && strings.IndexByte(markdownMarkers, text[1]) >= 0 {
-			return text[1:2], text[2:], true
+			return text[1:2], text[2:]
 		}
-		return text[:1], text[1:], true
+		return text[:1], text[1:]
+	case '*', '_':
+		body := text[1:]
+		end := markerIndex(body, text[:1])
+		if end < 0 {
+			return text[:1], body
+		}
+		content, rest := body[:end], body[end+1:]
+		if text[0] == '*' {
+			return "<b>" + content + "</b>", rest
+		}
+		return "<i>" + content + "</i>", rest
+	default:
+		return formatLinkOrCode(text)
 	}
-	if text[0] == '[' {
-		label, rest, ok := strings.Cut(text[1:], "]")
-		if !ok || label == "" {
-			return label, rest, ok
+}
+
+// Search for any opening marker or a single closing emphasis marker.
+func markerIndex(text, markers string) int {
+	closing := markers == "*" || markers == "_"
+	alnum := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for start := 0; ; {
+		i := strings.IndexAny(text[start:], markers)
+		if i < 0 || (closing && splitsLinkOrCode(text[start:], i)) {
+			return -1
 		}
-		href := label // Telegram treats [url] as [url](url).
+		i += start
+		if text[i] != '_' {
+			return i
+		}
+		// Keep underscores in identifiers like disk_usage literal.
+		left, _ := utf8.DecodeLastRuneInString(text[:i])
+		right, _ := utf8.DecodeRuneInString(text[i+1:])
+		if !alnum(left) || !alnum(right) {
+			return i
+		}
+		start = i + 1
+	}
+}
+
+// A delimiter inside a link or code span cannot close emphasis.
+func splitsLinkOrCode(text string, end int) bool {
+	pos := 0
+	for pos < end {
+		i := strings.IndexAny(text[pos:end], "[`")
+		if i < 0 {
+			return false
+		}
+		_, rest := formatLinkOrCode(text[pos+i:])
+		pos = len(text) - len(rest)
+	}
+	return pos > end
+}
+
+func formatLinkOrCode(text string) (string, string) {
+	if text[0] == '[' {
+		text = text[1:]
+		end := strings.IndexAny(text, "[]")
+		if end < 0 || text[end] != ']' {
+			return "[", text
+		}
+		label, rest := text[:end], text[end+1:]
+		if label == "" {
+			return "", rest
+		}
+		href, ok := label, true // Telegram treats [url] as [url](url).
 		if strings.HasPrefix(rest, "(") {
 			href, rest, ok = strings.Cut(rest[1:], ")")
 		}
-		return `<a href="` + href + `">` + label + "</a>", rest, ok
+		if !ok {
+			return "[", text
+		}
+		return `<a href="` + href + `">` + label + "</a>", rest
 	}
+	marker := "`"
 	if strings.HasPrefix(text, "```") {
-		code, rest, ok := strings.Cut(text[3:], "```")
-		return formatPre(code), rest, ok
+		marker = "```"
 	}
-
-	content, rest, ok := strings.Cut(text[1:], text[:1])
-	switch text[0] {
-	case '*':
-		return "<b>" + content + "</b>", rest, ok
-	case '_':
-		return "<i>" + content + "</i>", rest, ok
-	default:
-		return "<code>" + content + "</code>", rest, ok
+	code, rest, ok := strings.Cut(text[len(marker):], marker)
+	if !ok {
+		return marker, text[len(marker):]
 	}
+	if marker == "```" {
+		return formatPre(code), rest
+	}
+	return "<code>" + code + "</code>", rest
 }
 
 func formatPre(code string) string {
