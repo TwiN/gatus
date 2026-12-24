@@ -62,6 +62,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring Datadog alerts](#configuring-datadog-alerts)
     - [Configuring Discord alerts](#configuring-discord-alerts)
     - [Configuring Email alerts](#configuring-email-alerts)
+    - [Configuring Faraz SMS alerts](#configuring-faraz-sms-alerts)
     - [Configuring Gitea alerts](#configuring-gitea-alerts)
     - [Configuring GitHub alerts](#configuring-github-alerts)
     - [Configuring GitLab alerts](#configuring-gitlab-alerts)
@@ -856,6 +857,7 @@ endpoints:
 | `alerting.datadog`         | Configuration for alerts of type `datadog`. <br />See [Configuring Datadog alerts](#configuring-datadog-alerts).                        | `{}`    |
 | `alerting.discord`         | Configuration for alerts of type `discord`. <br />See [Configuring Discord alerts](#configuring-discord-alerts).                        | `{}`    |
 | `alerting.email`           | Configuration for alerts of type `email`. <br />See [Configuring Email alerts](#configuring-email-alerts).                              | `{}`    |
+| `alerting.farazsms`        | Configuration for alerts of type `farazsms`. <br />See [Configuring Faraz SMS alerts](#configuring-faraz-sms-alerts).                  | `{}`    |
 | `alerting.gitea`           | Configuration for alerts of type `gitea`. <br />See [Configuring Gitea alerts](#configuring-gitea-alerts).                              | `{}`    |
 | `alerting.github`          | Configuration for alerts of type `github`. <br />See [Configuring GitHub alerts](#configuring-github-alerts).                           | `{}`    |
 | `alerting.gitlab`          | Configuration for alerts of type `gitlab`. <br />See [Configuring GitLab alerts](#configuring-gitlab-alerts).                           | `{}`    |
@@ -1189,6 +1191,48 @@ endpoints:
 ```
 
 > ⚠ Some mail servers are painfully slow.
+
+
+#### Configuring Faraz SMS alerts
+
+Send SMS alerts via the official [Faraz SMS](https://docs.farazsms.com) web service API.
+
+| Parameter                             | Description                                                                                             | Default       |
+|:--------------------------------------|:--------------------------------------------------------------------------------------------------------|:--------------|
+| `alerting.farazsms`                   | Configuration for alerts of type `farazsms`                                                             | `{}`          |
+| `alerting.farazsms.api-key`           | Faraz SMS API key (sent in the `Api-Key` header)                                                        | Required `""` |
+| `alerting.farazsms.line-number`       | Dedicated or shared Faraz SMS sender line number (e.g. `+983000505`)                                    | Required `""` |
+| `alerting.farazsms.recipients`        | List of recipient phone numbers to send SMS alerts to                                                   | Required `[]` |
+| `alerting.farazsms.number-format`     | Digit format for numbers in SMS text (`english` or `persian`)                                           | `"english"`   |
+| `alerting.farazsms.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)              | N/A           |
+| `alerting.farazsms.overrides`         | List of overrides that may be prioritized over the default configuration                                | `[]`          |
+| `alerting.farazsms.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration                     | `""`          |
+| `alerting.farazsms.overrides[].*`     | See `alerting.farazsms.*` parameters                                                                    | `{}`          |
+
+```yaml
+alerting:
+  farazsms:
+    api-key: "your-api-key"
+    line-number: "+983000505"
+    recipients:
+      - "09121234567"
+      - "09351234567"
+    number-format: "english"
+
+endpoints:
+  - name: website
+    interval: 30s
+    url: "https://twin.sh/health"
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == UP"
+      - "[RESPONSE_TIME] < 300"
+    alerts:
+      - type: farazsms
+        failure-threshold: 5
+        send-on-resolved: true
+        description: "healthcheck failed"
+```
 
 
 #### Configuring Gitea alerts
