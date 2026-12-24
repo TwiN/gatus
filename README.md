@@ -1768,7 +1768,7 @@ endpoints:
 | Parameter                             | Description                                                                                | Default       |
 |:--------------------------------------|:-------------------------------------------------------------------------------------------|:--------------|
 | `alerting.newrelic`                   | Configuration for alerts of type `newrelic`                                                | `{}`          |
-| `alerting.newrelic.api-key`           | New Relic API key                                                                          | Required `""` |
+| `alerting.newrelic.insert-key`        | New Relic Insert key                                                                       | Required `""` |
 | `alerting.newrelic.account-id`        | New Relic account ID                                                                       | Required `""` |
 | `alerting.newrelic.region`            | Region (US or EU)                                                                          | `"US"`        |
 | `alerting.newrelic.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert) | N/A           |
@@ -1779,7 +1779,7 @@ endpoints:
 ```yaml
 alerting:
   newrelic:
-    api-key: "YOUR_API_KEY"
+    insert-key: "YOUR_INSERT_KEY"
     account-id: "1234567"
     region: "US"  # or "EU" for European region
 
