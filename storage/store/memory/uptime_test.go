@@ -13,8 +13,7 @@ func TestProcessUptimeAfterResult(t *testing.T) {
 	status := endpoint.NewStatus(ep.Group, ep.Name)
 	uptime := status.Uptime
 
-	now := time.Now()
-	now = time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, now.Location())
+	now := time.Now().Truncate(time.Hour)
 	processUptimeAfterResult(uptime, &endpoint.Result{Timestamp: now.Add(-7 * 24 * time.Hour), Success: true})
 
 	processUptimeAfterResult(uptime, &endpoint.Result{Timestamp: now.Add(-6 * 24 * time.Hour), Success: false})
@@ -46,8 +45,7 @@ func TestProcessUptimeAfterResult(t *testing.T) {
 func TestAddResultUptimeIsCleaningUpAfterItself(t *testing.T) {
 	ep := &endpoint.Endpoint{Name: "name", Group: "group"}
 	status := endpoint.NewStatus(ep.Group, ep.Name)
-	now := time.Now()
-	now = time.Date(now.Year(), now.Month(), now.Day(), now.Hour(), 0, 0, 0, now.Location())
+	now := time.Now().Truncate(time.Hour)
 	// Start 12 days ago
 	timestamp := now.Add(-12 * 24 * time.Hour)
 	for timestamp.Unix() <= now.Unix() {
