@@ -1,6 +1,7 @@
 package security
 
 import (
+	"crypto/subtle"
 	"encoding/base64"
 	"net/http"
 
@@ -79,7 +80,11 @@ func (c *Config) ApplySecurityMiddleware(router fiber.Router) error {
 		router.Use(basicauth.New(basicauth.Config{
 			Authorizer: func(username, password string) bool {
 				if len(c.Basic.PasswordBcryptHashBase64Encoded) > 0 {
-					if username != c.Basic.Username || bcrypt.CompareHashAndPassword(decodedBcryptHash, []byte(password)) != nil {
+					// Always run the bcrypt comparison and compare the username in constant time,
+					// so a wrong username takes as long as a wrong password.
+					usernameMatches := subtle.ConstantTimeCompare([]byte(username), []byte(c.Basic.Username)) == 1
+					passwordMatches := bcrypt.CompareHashAndPassword(decodedBcryptHash, []byte(password)) == nil
+					if !usernameMatches || !passwordMatches {
 						return false
 					}
 				}

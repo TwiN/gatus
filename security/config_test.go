@@ -205,3 +205,39 @@ func TestConfig_RegisterHandlers(t *testing.T) {
 		t.Error("expected code to be 302, but was", response.StatusCode)
 	}
 }
+
+func TestConfig_BasicAuthRejectsWrongCredentials(t *testing.T) {
+	c := &Config{Basic: &BasicConfig{
+		Username:                        "john.doe",
+		PasswordBcryptHashBase64Encoded: "JDJhJDA4JDFoRnpPY1hnaFl1OC9ISlFsa21VS09wOGlPU1ZOTDlHZG1qeTFvb3dIckRBUnlHUmNIRWlT",
+	}}
+	app := fiber.New()
+	if err := c.ApplySecurityMiddleware(app); err != nil {
+		t.Fatal("expected no error, got", err)
+	}
+	app.Get("/test", func(c *fiber.Ctx) error {
+		return c.SendStatus(200)
+	})
+	for _, tc := range []struct {
+		name, username, password string
+		want                     int
+	}{
+		{"correct", "john.doe", "hunter2", 200},
+		{"wrong username", "jane.doe", "hunter2", 401},
+		{"wrong password", "john.doe", "wrong", 401},
+		{"username prefix", "john", "hunter2", 401},
+		{"empty credentials", "", "", 401},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest("GET", "/test", http.NoBody)
+			request.SetBasicAuth(tc.username, tc.password)
+			response, err := app.Test(request)
+			if err != nil {
+				t.Fatal("expected no error, got", err)
+			}
+			if response.StatusCode != tc.want {
+				t.Errorf("expected code %d, got %d", tc.want, response.StatusCode)
+			}
+		})
+	}
+}
