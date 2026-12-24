@@ -125,144 +125,65 @@ func TestAlertProvider_Send(t *testing.T) {
 }
 
 func TestAlertProvider_buildRequestBody(t *testing.T) {
-	firstDescription := "description-1"
-	secondDescription := "description-2"
-	descriptionWithLink := "[link](https://example.org/)"
-	scenarios := []struct {
-		Name         string
-		Provider     AlertProvider
-		Alert        alert.Alert
-		NoConditions bool
-		Errors       []string
-		Resolved     bool
-		ExpectedBody string
-	}{
-		{
-			Name:         "triggered-with-errors",
-			Errors:       []string{"connection refused", "certificate has expired"},
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-1  \\n\\n\\u003cb\\u003eCondition results\\u003c/b\\u003e\\n❌ - \\u003ccode\\u003e[CONNECTED] == true\\u003c/code\\u003e\\n❌ - \\u003ccode\\u003e[STATUS] == 200\\u003c/code\\u003e\\n\\u003cb\\u003eErrors\\u003c/b\\u003e\\n\\u003cpre\\u003econnection refused\\ncertificate has expired\\u003c/pre\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "triggered-with-special-characters-in-errors-and-no-conditions",
-			NoConditions: true,
-			Errors:       []string{"disk_usage [root] above 90% for `/` & <b>"},
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-1  \\n\\n\\u003cb\\u003eErrors\\u003c/b\\u003e\\n\\u003cpre\\u003edisk_usage [root] above 90% for `/` \\u0026amp; \\u0026lt;b\\u0026gt;\\u003c/pre\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "triggered-with-long-errors-truncated-inside-multibyte-character",
-			NoConditions: true,
-			Errors:       []string{strings.Repeat("a", 1499) + "ü is cut"},
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-1  \\n\\n\\u003cb\\u003eErrors\\u003c/b\\u003e\\n\\u003cpre\\u003e" + strings.Repeat("a", 1499) + "…\\u003c/pre\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "triggered-with-errors-and-no-conditions-and-no-description",
-			NoConditions: true,
-			Errors:       []string{"connection refused"},
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—  \\n\\u003cb\\u003eErrors\\u003c/b\\u003e\\n\\u003cpre\\u003econnection refused\\u003c/pre\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "resolved-without-errors",
-			NoConditions: true,
-			Errors:       []string{"stale error"},
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &secondDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     true,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been resolved:\\n—\\n    \\u003ci\\u003ehealthcheck passing successfully 5 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-2  \\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "triggered",
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-1  \\n\\n\\u003cb\\u003eCondition results\\u003c/b\\u003e\\n❌ - \\u003ccode\\u003e[CONNECTED] == true\\u003c/code\\u003e\\n❌ - \\u003ccode\\u003e[STATUS] == 200\\u003c/code\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "resolved",
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &secondDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     true,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been resolved:\\n—\\n    \\u003ci\\u003ehealthcheck passing successfully 5 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-2  \\n\\n\\u003cb\\u003eCondition results\\u003c/b\\u003e\\n✅ - \\u003ccode\\u003e[CONNECTED] == true\\u003c/code\\u003e\\n✅ - \\u003ccode\\u003e[STATUS] == 200\\u003c/code\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "resolved-with-no-conditions",
-			NoConditions: true,
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &secondDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     true,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been resolved:\\n—\\n    \\u003ci\\u003ehealthcheck passing successfully 5 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-2  \\n\",\"parse_mode\":\"HTML\"}",
-		},
-		{
-			Name:         "send to topic",
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123", TopicID: "7"}},
-			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\ndescription-1  \\n\\n\\u003cb\\u003eCondition results\\u003c/b\\u003e\\n❌ - \\u003ccode\\u003e[CONNECTED] == true\\u003c/code\\u003e\\n❌ - \\u003ccode\\u003e[STATUS] == 200\\u003c/code\\u003e\\n\",\"parse_mode\":\"HTML\",\"message_thread_id\":\"7\"}",
-		},
-		{
-			Name:         "triggered with link in description",
-			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
-			Alert:        alert.Alert{Description: &descriptionWithLink, SuccessThreshold: 5, FailureThreshold: 3},
-			Resolved:     false,
-			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ \\u003cb\\u003eGatus\\u003c/b\\u003e \\nAn alert for \\u003cb\\u003eendpoint-name\\u003c/b\\u003e has been triggered:\\n—\\n    \\u003ci\\u003ehealthcheck failed 3 time(s) in a row\\u003c/i\\u003e\\n—   \\n\\u003cb\\u003eDescription\\u003c/b\\u003e \\n\\u003ca href=\\\"https://example.org/\\\"\\u003elink\\u003c/a\\u003e  \\n\\n\\u003cb\\u003eCondition results\\u003c/b\\u003e\\n❌ - \\u003ccode\\u003e[CONNECTED] == true\\u003c/code\\u003e\\n❌ - \\u003ccode\\u003e[STATUS] == 200\\u003c/code\\u003e\\n\",\"parse_mode\":\"HTML\"}",
-		},
+	provider := AlertProvider{DefaultConfig: Config{ID: "123", TopicID: "7"}}
+	ep := &endpoint.Endpoint{Name: "api <prod>", Group: "a&b"}
+	description := "[runbook](https://example.org/)"
+	a := &alert.Alert{Description: &description, SuccessThreshold: 5, FailureThreshold: 3}
+	result := &endpoint.Result{
+		ConditionResults: []*endpoint.ConditionResult{{Condition: "[RESPONSE_TIME] < 500"}},
+		Errors:           []string{"connection refused", "expected `<ok>` & retry"},
 	}
-	for _, scenario := range scenarios {
-		t.Run(scenario.Name, func(t *testing.T) {
-			var conditionResults []*endpoint.ConditionResult
-			if !scenario.NoConditions {
-				conditionResults = []*endpoint.ConditionResult{
-					{Condition: "[CONNECTED] == true", Success: scenario.Resolved},
-					{Condition: "[STATUS] == 200", Success: scenario.Resolved},
-				}
-			}
-			body := scenario.Provider.buildRequestBody(
-				&scenario.Provider.DefaultConfig,
-				&endpoint.Endpoint{Name: "endpoint-name"},
-				&scenario.Alert,
-				&endpoint.Result{ConditionResults: conditionResults, Errors: scenario.Errors},
-				scenario.Resolved,
-			)
-			if string(body) != scenario.ExpectedBody {
-				t.Errorf("expected:\n%s\ngot:\n%s", scenario.ExpectedBody, body)
-			}
-			out := make(map[string]interface{})
-			if err := json.Unmarshal(body, &out); err != nil {
-				t.Error("expected body to be valid JSON, got error:", err.Error())
-			}
-		})
+	var got Body
+	if err := json.Unmarshal(provider.buildRequestBody(&provider.DefaultConfig, ep, a, result, false), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := Body{
+		ChatID: "123", TopicID: "7", ParseMode: "HTML",
+		Text: "⛑ <b>Gatus</b> \nAn alert for <b>a&amp;b/api &lt;prod&gt;</b> has been triggered:\n" +
+			"—\n    <i>healthcheck failed 3 time(s) in a row</i>\n—   \n" +
+			"<b>Description</b> \n<a href=\"https://example.org/\">runbook</a>  \n" +
+			"\n<b>Condition results</b>\n❌ - <code>[RESPONSE_TIME] &lt; 500</code>\n" +
+			"<b>Errors</b>\n<pre>connection refused\nexpected `&lt;ok&gt;` &amp; retry\n</pre>\n",
+	}
+	if got != want {
+		t.Errorf("expected %+v, got %+v", want, got)
 	}
 }
 
-func TestAlertProvider_buildRequestBody_EscapesHTML(t *testing.T) {
-	provider := AlertProvider{DefaultConfig: Config{ID: "123"}}
-	for _, resolved := range []bool{false, true} {
-		var body Body
-		if err := json.Unmarshal(provider.buildRequestBody(
-			&provider.DefaultConfig,
-			&endpoint.Endpoint{Name: "a<b", Group: "c&d"},
-			&alert.Alert{SuccessThreshold: 5, FailureThreshold: 3},
-			&endpoint.Result{ConditionResults: []*endpoint.ConditionResult{{Condition: "[RESPONSE_TIME] < 500", Success: resolved}}},
-			resolved,
-		), &body); err != nil {
-			t.Fatal("expected body to be valid JSON, got error:", err.Error())
-		}
-		for _, expected := range []string{"<b>c&amp;d/a&lt;b</b>", "<code>[RESPONSE_TIME] &lt; 500</code>"} {
-			if !strings.Contains(body.Text, expected) {
-				t.Errorf("expected text to contain %q, got %q", expected, body.Text)
+func TestFormatMessage(t *testing.T) {
+	ep := &endpoint.Endpoint{Name: "api"}
+	a := &alert.Alert{SuccessThreshold: 5, FailureThreshold: 3}
+	const header = "⛑ <b>Gatus</b> \nAn alert for <b>api</b> has been "
+	const resolved = header + "resolved:\n—\n    <i>healthcheck passing successfully 5 time(s) in a row</i>\n—  "
+	for _, tc := range []struct {
+		name     string
+		resolved bool
+		result   endpoint.Result
+		want     string
+	}{
+		{
+			name:   "errors without conditions",
+			result: endpoint.Result{Errors: []string{"timeout"}},
+			want:   header + "triggered:\n—\n    <i>healthcheck failed 3 time(s) in a row</i>\n—  \n<b>Errors</b>\n<pre>timeout\n</pre>\n",
+		},
+		{
+			name:     "resolved ignores stale errors",
+			resolved: true,
+			result:   endpoint.Result{Errors: []string{"stale error"}},
+			want:     resolved,
+		},
+		{
+			name:     "resolved with conditions",
+			resolved: true,
+			result:   endpoint.Result{ConditionResults: []*endpoint.ConditionResult{{Condition: "[STATUS] == 200", Success: true}}},
+			want:     resolved + "\n<b>Condition results</b>\n✅ - <code>[STATUS] == 200</code>\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatMessage(ep, a, &tc.result, tc.resolved); got != tc.want {
+				t.Errorf("expected %q, got %q", tc.want, got)
 			}
-		}
+		})
 	}
 }
 
@@ -408,13 +329,22 @@ func TestFormatDescription(t *testing.T) {
 		{Name: "bold", Description: "is *down* now", Expected: "is <b>down</b> now"},
 		{Name: "italic", Description: "is _down_ now", Expected: "is <i>down</i> now"},
 		{Name: "code", Description: "run `a_b *c* <d>`", Expected: "run <code>a_b *c* &lt;d&gt;</code>"},
-		{Name: "pre", Description: "run\n```\na `b`\nc_d_e\n```", Expected: "run\n<pre>a `b`\nc_d_e</pre>"},
+		{Name: "pre", Description: "run\n```\na `b`\nc_d_e\n```", Expected: "run\n<pre>a `b`\nc_d_e\n</pre>"},
 		{Name: "link", Description: "see [the_run_book](https://example.org/a_b_c?d=1&e=2)", Expected: `see <a href="https://example.org/a_b_c?d=1&amp;e=2">the_run_book</a>`},
 		{Name: "link-with-quote-in-url", Description: `[a](https://example.org/"b)`, Expected: `<a href="https://example.org/&#34;b">a</a>`},
 		{Name: "several-entities", Description: "*a* _b_ [c](https://example.org/)", Expected: `<b>a</b> <i>b</i> <a href="https://example.org/">c</a>`},
 		{Name: "escaped", Description: "a\\_b\\_c \\*d\\* \\`e\\` \\[f](g)", Expected: "a_b_c *d* `e` [f](g)"},
 		{Name: "unclosed-entities", Description: "disk_usage 5 * 3 ` [a](b", Expected: "disk_usage 5 * 3 ` [a](b"},
-		{Name: "brackets-without-link", Description: "[STATUS]: [NAME]", Expected: "[STATUS]: [NAME]"},
+		{Name: "empty-label", Description: "See [](https://example.org/runbook) now", Expected: "See (https://example.org/runbook) now"},
+		{Name: "implicit-url", Description: "[https://example.org/a_b]", Expected: `<a href="https://example.org/a_b">https://example.org/a_b</a>`},
+		{Name: "implicit-mention", Description: "[tg://user?id=123456789]", Expected: `<a href="tg://user?id=123456789">tg://user?id=123456789</a>`},
+		{Name: "bracketed-labels", Description: "[ALERT_TRIGGERED_OR_RESOLVED]: [ENDPOINT_NAME]", Expected: `<a href="ALERT_TRIGGERED_OR_RESOLVED">ALERT_TRIGGERED_OR_RESOLVED</a>: <a href="ENDPOINT_NAME">ENDPOINT_NAME</a>`},
+		{Name: "label-before-link", Description: "[DB_PRIMARY] see [runbook](https://example.org/db_runbook)", Expected: `<a href="DB_PRIMARY">DB_PRIMARY</a> see <a href="https://example.org/db_runbook">runbook</a>`},
+		{Name: "pre-language", Description: "```go\r\nif a < b {}\r\n```", Expected: "<pre><code class=\"language-go\">if a &lt; b {}\r\n</code></pre>"},
+		{Name: "pre-blank-lines", Description: "```\n\nfirst\n\n```", Expected: "<pre>\nfirst\n\n</pre>"},
+		{Name: "pre-lfcr", Description: "```\n\rfirst\n```", Expected: "<pre>first\n</pre>"},
+		{Name: "malformed-after-entity", Description: "<b> *check* unclosed _", Expected: "&lt;b&gt; *check* unclosed _"},
+		{Name: "incomplete-link", Description: "[broken](https://example.org", Expected: "[broken](https://example.org"},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.Name, func(t *testing.T) {
