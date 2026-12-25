@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -179,6 +180,7 @@ func TestConfig_ApplySecurityMiddleware(t *testing.T) {
 			t.Fatal("failed to generate RSA key:", err)
 		}
 		var jwksRequests atomic.Int32
+		var oidcServerMu sync.Mutex
 		oidcServer := &oidctest.Server{
 			PublicKeys: []oidctest.PublicKey{
 				{
@@ -189,9 +191,11 @@ func TestConfig_ApplySecurityMiddleware(t *testing.T) {
 			},
 		}
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/jwks" {
+			if r.URL.Path == "/keys" {
 				jwksRequests.Add(1)
 			}
+			oidcServerMu.Lock()
+			defer oidcServerMu.Unlock()
 			oidcServer.ServeHTTP(w, r)
 		}))
 		defer srv.Close()
@@ -217,10 +221,19 @@ func TestConfig_ApplySecurityMiddleware(t *testing.T) {
 		protected.Get("/test", func(ctx *fiber.Ctx) error {
 			return ctx.SendStatus(200)
 		})
+		app.Get("/auth-status", func(ctx *fiber.Ctx) error {
+			if c.IsAuthenticated(ctx) {
+				return ctx.SendStatus(200)
+			}
+			return ctx.SendStatus(401)
+		})
 
-		signToken := func(sub, aud string, exp time.Time) string {
+		signTokenWithKey := func(key *rsa.PrivateKey, kid, sub, aud string, exp time.Time) string {
 			claims := fmt.Sprintf(`{"iss":%q,"aud":%q,"sub":%q,"exp":%d}`, srv.URL, aud, sub, exp.Unix())
-			return oidctest.SignIDToken(priv, "test-key", oidc.RS256, claims)
+			return oidctest.SignIDToken(key, kid, oidc.RS256, claims)
+		}
+		signToken := func(sub, aud string, exp time.Time) string {
+			return signTokenWithKey(priv, "test-key", sub, aud, exp)
 		}
 
 		// Valid bearer token
@@ -295,6 +308,102 @@ func TestConfig_ApplySecurityMiddleware(t *testing.T) {
 		}
 		if response.StatusCode != 401 {
 			t.Errorf("expected status 401 for malformed token, got %d", response.StatusCode)
+		}
+
+		// Valid session cookie should still succeed when accompanied by an unverified bearer token
+		validSessionID := "valid-session-id"
+		sessions.SetWithTTL(validSessionID, "user1@example.com", time.Hour)
+		t.Cleanup(func() {
+			sessions.Delete(validSessionID)
+		})
+		for _, badBearer := range []string{"opaque-token", wrongAudToken} {
+			for _, path := range []string{"/api/test", "/auth-status"} {
+				request = httptest.NewRequest("GET", path, http.NoBody)
+				request.Header.Set("Authorization", "Bearer "+badBearer)
+				request.AddCookie(&http.Cookie{Name: cookieNameSession, Value: validSessionID})
+				response, err = app.Test(request)
+				if err != nil {
+					t.Fatal("expected no error, got", err)
+				}
+				if response.StatusCode != 200 {
+					t.Errorf("expected status 200 for %s with valid session cookie and unverified bearer token, got %d", path, response.StatusCode)
+				}
+			}
+		}
+
+		// Stale session cookie with bad bearer token should still be rejected
+		for _, path := range []string{"/api/test", "/auth-status"} {
+			request = httptest.NewRequest("GET", path, http.NoBody)
+			request.Header.Set("Authorization", "Bearer opaque-token")
+			request.AddCookie(&http.Cookie{Name: cookieNameSession, Value: "stale-session"})
+			response, err = app.Test(request)
+			if err != nil {
+				t.Fatal("expected no error, got", err)
+			}
+			if response.StatusCode != 401 {
+				t.Errorf("expected status 401 for %s with stale session cookie and bad bearer token, got %d", path, response.StatusCode)
+			}
+		}
+
+		// Unknown kid with valid iss/aud should not trigger unbounded JWKS refreshes
+		afterInitialCooldown := time.Now().Add(defaultJWKSRefreshInterval + time.Second)
+		c.OIDC.jwksTransport.mu.Lock()
+		c.OIDC.jwksTransport.now = func() time.Time { return afterInitialCooldown }
+		c.OIDC.jwksTransport.mu.Unlock()
+
+		jwksBeforeUnknownKid := jwksRequests.Load()
+		unknownKidToken := signTokenWithKey(priv, "unknown-kid", "service-account@example.com", "gatus-client", time.Now().Add(time.Hour))
+		for i := 0; i < 20; i++ {
+			request = httptest.NewRequest("GET", "/auth-status", http.NoBody)
+			request.Header.Set("Authorization", "Bearer "+unknownKidToken)
+			response, err = app.Test(request)
+			if err != nil {
+				t.Fatal("expected no error, got", err)
+			}
+			if response.StatusCode != 401 {
+				t.Errorf("expected status 401 for unknown kid, got %d", response.StatusCode)
+			}
+		}
+		if delta := jwksRequests.Load() - jwksBeforeUnknownKid; delta != 1 {
+			t.Errorf("expected 1 JWKS request across 20 unknown-kid calls, got %d", delta)
+		}
+
+		// Bearer token cache should be bounded
+		if maxSize := c.OIDC.getBearerTokenCache().MaxSize(); maxSize != bearerTokensMaxSize {
+			t.Errorf("expected bearer token cache max size %d, got %d", bearerTokensMaxSize, maxSize)
+		}
+
+		// JWKS rotation after refresh cooldown should fetch the new key and verify the token
+		rotatedPriv, err := rsa.GenerateKey(rand.Reader, 2048)
+		if err != nil {
+			t.Fatal("failed to generate rotated RSA key:", err)
+		}
+		oidcServerMu.Lock()
+		oidcServer.PublicKeys = append(oidcServer.PublicKeys, oidctest.PublicKey{
+			PublicKey: rotatedPriv.Public(),
+			KeyID:     "rotated-key",
+			Algorithm: oidc.RS256,
+		})
+		oidcServerMu.Unlock()
+
+		futureTime := afterInitialCooldown.Add(defaultJWKSRefreshInterval + time.Second)
+		c.OIDC.jwksTransport.mu.Lock()
+		c.OIDC.jwksTransport.now = func() time.Time { return futureTime }
+		c.OIDC.jwksTransport.mu.Unlock()
+
+		jwksBeforeRotation := jwksRequests.Load()
+		rotatedToken := signTokenWithKey(rotatedPriv, "rotated-key", "service-account@example.com", "gatus-client", time.Now().Add(time.Hour))
+		request = httptest.NewRequest("GET", "/api/test", http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+rotatedToken)
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != 200 {
+			t.Errorf("expected status 200 after JWKS rotation, got %d", response.StatusCode)
+		}
+		if jwksRequests.Load() != jwksBeforeRotation+1 {
+			t.Errorf("expected JWKS to be fetched once for rotated key, got %d requests", jwksRequests.Load()-jwksBeforeRotation)
 		}
 	})
 }

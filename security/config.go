@@ -48,6 +48,8 @@ func (c *Config) RegisterHandlers(router fiber.Router) error {
 
 // ApplySecurityMiddleware applies an authentication middleware to the router passed.
 // The router passed should be a sub-router in charge of handlers that require authentication.
+// For OIDC, valid bearer tokens take precedence over the session cookie, falling back to the
+// session cookie if no valid bearer token is present.
 func (c *Config) ApplySecurityMiddleware(router fiber.Router) error {
 	if c.OIDC != nil {
 		// We're going to use g8 for session and OIDC bearer token handling
@@ -58,7 +60,7 @@ func (c *Config) ApplySecurityMiddleware(router fiber.Router) error {
 			return nil
 		})
 		customTokenExtractorFunc := func(request *http.Request) string {
-			if bearerToken := extractBearerToken(request); len(bearerToken) > 0 {
+			if bearerToken := extractBearerToken(request); c.OIDC.verifyBearerToken(bearerToken) {
 				return bearerToken
 			}
 			sessionCookie, err := request.Cookie(cookieNameSession)

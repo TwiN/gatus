@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -57,6 +58,7 @@ func TestConfigHandler_ServeHTTPWithOIDCBearerToken(t *testing.T) {
 	if err != nil {
 		t.Fatal("failed to generate RSA key:", err)
 	}
+	var jwksRequests atomic.Int32
 	oidcServer := &oidctest.Server{
 		PublicKeys: []oidctest.PublicKey{
 			{
@@ -66,7 +68,12 @@ func TestConfigHandler_ServeHTTPWithOIDCBearerToken(t *testing.T) {
 			},
 		},
 	}
-	srv := httptest.NewServer(oidcServer)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/keys" {
+			jwksRequests.Add(1)
+		}
+		oidcServer.ServeHTTP(w, r)
+	}))
 	defer srv.Close()
 	oidcServer.SetIssuer(srv.URL)
 
@@ -109,5 +116,31 @@ func TestConfigHandler_ServeHTTPWithOIDCBearerToken(t *testing.T) {
 	}
 	if string(body) != `{"announcements":[],"authenticated":true,"oidc":true}` {
 		t.Errorf("expected body to be `{\"announcements\":[],\"authenticated\":true,\"oidc\":true}`, but was %s", string(body))
+	}
+
+	// Repeated unknown-kid tokens on /api/v1/config should not trigger repeated JWKS requests
+	jwksBeforeUnknownKid := jwksRequests.Load()
+	unknownKidToken := oidctest.SignIDToken(priv, "unknown-kid", oidc.RS256, claims)
+	for i := 0; i < 20; i++ {
+		request = httptest.NewRequest("GET", "/api/v1/config", http.NoBody)
+		request.Header.Set("Authorization", "Bearer "+unknownKidToken)
+		response, err = app.Test(request)
+		if err != nil {
+			t.Fatal("expected err to be nil, but was", err)
+		}
+		body, err = io.ReadAll(response.Body)
+		response.Body.Close()
+		if err != nil {
+			t.Fatal("expected err to be nil, but was", err)
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Errorf("expected code to be 200, but was %d", response.StatusCode)
+		}
+		if string(body) != `{"announcements":[],"authenticated":false,"oidc":true}` {
+			t.Errorf("expected unauthenticated response for unknown kid, got %s", string(body))
+		}
+	}
+	if delta := jwksRequests.Load() - jwksBeforeUnknownKid; delta > 0 {
+		t.Errorf("expected 0 JWKS requests during cooldown, got %d", delta)
 	}
 }
