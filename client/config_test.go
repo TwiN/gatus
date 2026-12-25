@@ -104,24 +104,28 @@ func TestConfig_getHTTPClient_withNetwork_connection(t *testing.T) {
 	}
 }
 
-func TestConfig_getHTTPClient_withNetworkAndCustomDNSResolver(t *testing.T) {
-	for _, network := range []string{"ip", "ip4", "ip6"} {
-		t.Run(network, func(t *testing.T) {
-			cfg := &Config{
-				Network:     network,
-				DNSResolver: "udp://1.1.1.1:53",
-				Timeout:     5 * time.Second,
-			}
-			if err := cfg.ValidateAndSetDefaults(); err != nil {
-				t.Fatal(err)
-			}
-			client := cfg.getHTTPClient()
-			transport, ok := client.Transport.(*http.Transport)
-			if !ok || transport == nil {
-				t.Fatal("expected Transport to be *http.Transport")
-			}
-			if transport.DialContext == nil {
-				t.Error("expected DialContext to be set when combining Network and DNSResolver")
+func TestResolverDialProtocol(t *testing.T) {
+	tests := []struct {
+		name         string
+		baseProtocol string
+		resolverHost string
+		network      string
+		want         string
+	}{
+		{name: "ipv4 literal with ip", baseProtocol: "udp", resolverHost: "1.1.1.1", network: "ip", want: "udp"},
+		{name: "ipv4 literal with ip4", baseProtocol: "udp", resolverHost: "1.1.1.1", network: "ip4", want: "udp4"},
+		{name: "ipv4 literal with ip6 keeps base protocol", baseProtocol: "udp", resolverHost: "1.1.1.1", network: "ip6", want: "udp"},
+		{name: "ipv4 literal tcp with ip6 keeps base protocol", baseProtocol: "tcp", resolverHost: "8.8.8.8", network: "ip6", want: "tcp"},
+		{name: "ipv6 literal with ip4 keeps base protocol", baseProtocol: "udp", resolverHost: "2606:4700:4700::1111", network: "ip4", want: "udp"},
+		{name: "ipv6 literal with ip6", baseProtocol: "tcp", resolverHost: "2606:4700:4700::1111", network: "ip6", want: "tcp6"},
+		{name: "hostname with ip4", baseProtocol: "udp", resolverHost: "dns.example.com", network: "ip4", want: "udp4"},
+		{name: "hostname with ip6", baseProtocol: "udp", resolverHost: "dns.example.com", network: "ip6", want: "udp6"},
+		{name: "hostname with ip", baseProtocol: "udp", resolverHost: "dns.example.com", network: "ip", want: "udp"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := resolverDialProtocol(tt.baseProtocol, tt.resolverHost, tt.network); got != tt.want {
+				t.Errorf("resolverDialProtocol(%q, %q, %q) = %q, want %q", tt.baseProtocol, tt.resolverHost, tt.network, got, tt.want)
 			}
 		})
 	}

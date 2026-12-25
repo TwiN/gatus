@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TwiN/gatus/v5/config/tunneling/sshtunnel"
@@ -274,17 +276,7 @@ func (c *Config) getHTTPClient() *http.Client {
 					// It shouldn't happen, but if it does, we'll log it... Better safe than sorry ;)
 					logr.Errorf("[client.getHTTPClient] THIS SHOULD NOT HAPPEN. Silently ignoring invalid DNS resolver due to error: %s", err.Error())
 				} else {
-					resolverProtocol := dnsResolver.Protocol
-					switch c.Network {
-					case "ip4":
-						if resolverProtocol == "tcp" || resolverProtocol == "udp" {
-							resolverProtocol += "4"
-						}
-					case "ip6":
-						if resolverProtocol == "tcp" || resolverProtocol == "udp" {
-							resolverProtocol += "6"
-						}
-					}
+					resolverProtocol := resolverDialProtocol(dnsResolver.Protocol, dnsResolver.Host, c.Network)
 					dialer.Resolver = &net.Resolver{
 						PreferGo: true,
 						Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
@@ -399,4 +391,29 @@ func configureTLS(tlsConfig *tls.Config, c TLSConfig) *tls.Config {
 		tlsConfig.Renegotiation = val
 	}
 	return tlsConfig
+}
+
+// resolverDialProtocol selects the network protocol used to dial a custom DNS resolver.
+// When the resolver host is an IP literal of the opposite family from client.network,
+// it preserves the base protocol so the resolver connection does not fail immediately.
+func resolverDialProtocol(baseProtocol, resolverHost, network string) string {
+	if baseProtocol != "tcp" && baseProtocol != "udp" {
+		return baseProtocol
+	}
+	if ip := net.ParseIP(resolverHost); ip != nil {
+		if ip.To4() != nil && network == "ip6" {
+			return baseProtocol
+		}
+		if ip.To4() == nil && network == "ip4" {
+			return baseProtocol
+		}
+	}
+	switch network {
+	case "ip4":
+		return baseProtocol + "4"
+	case "ip6":
+		return baseProtocol + "6"
+	default:
+		return baseProtocol
+	}
 }
