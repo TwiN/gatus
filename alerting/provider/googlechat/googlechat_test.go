@@ -2,8 +2,10 @@ package googlechat
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -133,6 +135,115 @@ func TestAlertProvider_Send(t *testing.T) {
 				t.Error("expected no error, got", err.Error())
 			}
 		})
+	}
+}
+
+func TestAlertProvider_SendRetriesWhenRateLimited(t *testing.T) {
+	defer client.InjectHTTPClient(nil)
+	originalBackoff, originalMaxDelay := rateLimitBackoff, maxRateLimitDelay
+	defer func() { rateLimitBackoff, maxRateLimitDelay = originalBackoff, originalMaxDelay }()
+	rateLimitBackoff, maxRateLimitDelay = time.Millisecond, 20*time.Millisecond
+	scenarios := []struct {
+		Name                     string
+		NumberOfRateLimitedCalls int
+		RetryAfter               string
+		ExpectedNumberOfCalls    int
+		ExpectedError            bool
+	}{
+		{
+			Name:                     "rate-limited-once",
+			NumberOfRateLimitedCalls: 1,
+			ExpectedNumberOfCalls:    2,
+			ExpectedError:            false,
+		},
+		{
+			Name:                     "rate-limited-once-with-retry-after-in-seconds",
+			NumberOfRateLimitedCalls: 1,
+			RetryAfter:               "30",
+			ExpectedNumberOfCalls:    2,
+			ExpectedError:            false,
+		},
+		{
+			Name:                     "rate-limited-once-with-retry-after-as-date",
+			NumberOfRateLimitedCalls: 1,
+			RetryAfter:               time.Now().Add(time.Hour).UTC().Format(http.TimeFormat),
+			ExpectedNumberOfCalls:    2,
+			ExpectedError:            false,
+		},
+		{
+			Name:                     "rate-limited-until-last-retry",
+			NumberOfRateLimitedCalls: maxRetriesOnRateLimit,
+			ExpectedNumberOfCalls:    maxRetriesOnRateLimit + 1,
+			ExpectedError:            false,
+		},
+		{
+			Name:                     "rate-limited-on-every-call",
+			NumberOfRateLimitedCalls: maxRetriesOnRateLimit + 1,
+			ExpectedNumberOfCalls:    maxRetriesOnRateLimit + 1,
+			ExpectedError:            true,
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			var numberOfCalls int
+			var bodies []string
+			client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(r *http.Request) *http.Response {
+				numberOfCalls++
+				body, _ := io.ReadAll(r.Body)
+				bodies = append(bodies, string(body))
+				if numberOfCalls <= scenario.NumberOfRateLimitedCalls {
+					response := &http.Response{StatusCode: http.StatusTooManyRequests, Header: http.Header{}, Body: http.NoBody}
+					if len(scenario.RetryAfter) > 0 {
+						response.Header.Set("Retry-After", scenario.RetryAfter)
+					}
+					return response
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+			})})
+			provider := AlertProvider{DefaultConfig: Config{WebhookURL: "http://example.com"}}
+			start := time.Now()
+			err := provider.Send(
+				&endpoint.Endpoint{Name: "endpoint-name", Group: "endpoint-group"},
+				&alert.Alert{SuccessThreshold: 5, FailureThreshold: 3},
+				&endpoint.Result{},
+				false,
+			)
+			if scenario.ExpectedError && err == nil {
+				t.Error("expected error, got none")
+			}
+			if !scenario.ExpectedError && err != nil {
+				t.Error("expected no error, got", err.Error())
+			}
+			if numberOfCalls != scenario.ExpectedNumberOfCalls {
+				t.Errorf("expected %d calls, got %d", scenario.ExpectedNumberOfCalls, numberOfCalls)
+			}
+			for _, body := range bodies {
+				if len(body) == 0 || body != bodies[0] {
+					t.Errorf("expected every call to have the same non-empty body, got %v", bodies)
+					break
+				}
+			}
+			if elapsed := time.Since(start); elapsed > time.Second {
+				t.Errorf("expected the delay between retries to be capped by maxRateLimitDelay, but Send took %s", elapsed)
+			}
+		})
+	}
+}
+
+func TestAlertProvider_SendDoesNotRetryOnOtherErrors(t *testing.T) {
+	defer client.InjectHTTPClient(nil)
+	var numberOfCalls int
+	client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(r *http.Request) *http.Response {
+		numberOfCalls++
+		return &http.Response{StatusCode: http.StatusInternalServerError, Body: http.NoBody}
+	})})
+	provider := AlertProvider{DefaultConfig: Config{WebhookURL: "http://example.com"}}
+	err := provider.Send(&endpoint.Endpoint{Name: "endpoint-name"}, &alert.Alert{}, &endpoint.Result{}, false)
+	if err == nil {
+		t.Error("expected error, got none")
+	}
+	if numberOfCalls != 1 {
+		t.Errorf("expected 1 call, got %d", numberOfCalls)
 	}
 }
 

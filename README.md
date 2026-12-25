@@ -1320,6 +1320,9 @@ endpoints:
 | `alerting.googlechat.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration         | `""`          |
 | `alerting.googlechat.overrides[].*`     | See `alerting.googlechat.*` parameters                                                      | `{}`          |
 
+> 📝 Google Chat rate limits incoming webhooks. When it responds with `429 Too Many Requests`, Gatus retries up to 3 times,
+> waiting for the duration of the `Retry-After` header if there is one (capped at 10s), or 1s, 2s and 4s otherwise.
+
 ```yaml
 alerting:
   googlechat:
