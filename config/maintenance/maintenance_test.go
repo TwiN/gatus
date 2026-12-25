@@ -380,3 +380,30 @@ func inTimezone(passedTime time.Time, timezone string, t *testing.T) time.Time {
 	}
 	return passedTime.In(timezoneLocation)
 }
+
+func TestConfig_IsUnderMaintenanceAt(t *testing.T) {
+	enabled := true
+	cfg := &Config{Enabled: &enabled, Start: "23:00", Duration: 2 * time.Hour, Every: []string{"Friday"}}
+	if err := cfg.ValidateAndSetDefaults(); err != nil {
+		t.Fatal("unexpected error:", err)
+	}
+	// 2026-01-16 is a Friday
+	scenarios := []struct {
+		name     string
+		at       time.Time
+		expected bool
+	}{
+		{"friday-before-start", time.Date(2026, 1, 16, 22, 59, 0, 0, time.UTC), false},
+		{"friday-in-window", time.Date(2026, 1, 16, 23, 30, 0, 0, time.UTC), true},
+		{"saturday-after-midnight-in-window", time.Date(2026, 1, 17, 0, 30, 0, 0, time.UTC), true},
+		{"saturday-after-window", time.Date(2026, 1, 17, 1, 30, 0, 0, time.UTC), false},
+		{"saturday-in-window-hours-but-not-scheduled", time.Date(2026, 1, 17, 23, 30, 0, 0, time.UTC), false},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			if got := cfg.IsUnderMaintenanceAt(scenario.at); got != scenario.expected {
+				t.Errorf("expected %v, got %v", scenario.expected, got)
+			}
+		})
+	}
+}
