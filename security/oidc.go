@@ -2,11 +2,14 @@ package security
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/TwiN/gocache/v2"
 	"github.com/TwiN/logr"
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/gofiber/fiber/v2"
@@ -15,8 +18,40 @@ import (
 )
 
 const (
-	DefaultOIDCSessionTTL = 8 * time.Hour
+	DefaultOIDCSessionTTL      = 8 * time.Hour
+	bearerTokensMaxSize        = 10000
+	defaultJWKSRefreshInterval = 30 * time.Second
 )
+
+var errJWKSRefreshRateLimited = errors.New("jwks refresh rate limited")
+
+type jwksRateLimitedTransport struct {
+	base        http.RoundTripper
+	minInterval time.Duration
+	now         func() time.Time
+	mu          sync.Mutex
+	lastFetch   time.Time
+}
+
+func (t *jwksRateLimitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	nowFn := t.now
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	now := nowFn()
+	if !t.lastFetch.IsZero() && now.Sub(t.lastFetch) < t.minInterval {
+		t.mu.Unlock()
+		return nil, errJWKSRefreshRateLimited
+	}
+	t.lastFetch = now
+	t.mu.Unlock()
+	base := t.base
+	if base == nil {
+		base = http.DefaultTransport
+	}
+	return base.RoundTrip(req)
+}
 
 // OIDCConfig is the configuration for OIDC authentication
 type OIDCConfig struct {
@@ -28,8 +63,13 @@ type OIDCConfig struct {
 	AllowedSubjects []string      `yaml:"allowed-subjects"` // e.g. ["user1@example.com"]. If empty, all subjects are allowed
 	SessionTTL      time.Duration `yaml:"session-ttl"`      // e.g. 8h. Defaults to 8 hours
 
-	oauth2Config oauth2.Config
-	verifier     *oidc.IDTokenVerifier
+	oauth2Config        oauth2.Config
+	verifier            *oidc.IDTokenVerifier
+	bearerVerifier      *oidc.IDTokenVerifier
+	jwksTransport       *jwksRateLimitedTransport
+	jwksRefreshInterval time.Duration
+	bearerTokensInit    sync.Once
+	bearerTokens        *gocache.Cache
 }
 
 // ValidateAndSetDefaults returns whether the OIDC configuration is valid and sets default values.
@@ -49,6 +89,18 @@ func (c *OIDCConfig) initialize() error {
 	}
 	logr.Infof("[security.OIDCConfig.initialize] Successfully discovered OIDC provider at '%s'", c.IssuerURL)
 	c.verifier = provider.Verifier(&oidc.Config{ClientID: c.ClientID})
+	refreshInterval := c.jwksRefreshInterval
+	if refreshInterval <= 0 {
+		refreshInterval = defaultJWKSRefreshInterval
+	}
+	c.jwksTransport = &jwksRateLimitedTransport{
+		minInterval: refreshInterval,
+	}
+	jwksClient := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: c.jwksTransport,
+	}
+	c.bearerVerifier = provider.VerifierContext(oidc.ClientContext(context.Background(), jwksClient), &oidc.Config{ClientID: c.ClientID})
 	// Configure an OpenID Connect aware OAuth2 client.
 	c.oauth2Config = oauth2.Config{
 		ClientID:     c.ClientID,
@@ -141,23 +193,64 @@ func (c *OIDCConfig) callbackHandler(w http.ResponseWriter, r *http.Request) { /
 		http.Error(w, "nonce did not match", http.StatusBadRequest)
 		return
 	}
-	if len(c.AllowedSubjects) == 0 {
-		// If there's no allowed subjects, all subjects are allowed.
+	if c.isSubjectAllowed(idToken.Subject) {
 		logr.Infof("[security.OIDCConfig.callbackHandler] Successfully authenticated subject '%s'", idToken.Subject)
 		c.setSessionCookie(w, idToken)
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	for _, subject := range c.AllowedSubjects {
-		if strings.ToLower(subject) == strings.ToLower(idToken.Subject) {
-			logr.Infof("[security.OIDCConfig.callbackHandler] Successfully authenticated allowed subject '%s'", idToken.Subject)
-			c.setSessionCookie(w, idToken)
-			http.Redirect(w, r, "/", http.StatusFound)
-			return
-		}
-	}
 	logr.Warnf("[security.OIDCConfig.callbackHandler] Subject '%s' is not in the list of allowed subjects", idToken.Subject)
 	http.Redirect(w, r, "/?error=access_denied", http.StatusFound)
+}
+
+func (c *OIDCConfig) getBearerTokenCache() *gocache.Cache {
+	c.bearerTokensInit.Do(func() {
+		c.bearerTokens = gocache.NewCache().WithMaxSize(bearerTokensMaxSize).WithEvictionPolicy(gocache.LeastRecentlyUsed)
+	})
+	return c.bearerTokens
+}
+
+func (c *OIDCConfig) isSubjectAllowed(subject string) bool {
+	if len(c.AllowedSubjects) == 0 {
+		return true
+	}
+	for _, allowedSubject := range c.AllowedSubjects {
+		if strings.EqualFold(allowedSubject, subject) {
+			return true
+		}
+	}
+	return false
+}
+
+// verifyBearerToken validates an OIDC JWT bearer token against the provider's verifier
+// and caches valid tokens until their expiration.
+func (c *OIDCConfig) verifyBearerToken(rawToken string) bool {
+	verifier := c.bearerVerifier
+	if verifier == nil {
+		verifier = c.verifier
+	}
+	if verifier == nil || strings.Count(rawToken, ".") != 2 {
+		return false
+	}
+	cache := c.getBearerTokenCache()
+	if _, exists := cache.Get(rawToken); exists {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	idToken, err := verifier.Verify(ctx, rawToken)
+	if err != nil {
+		logr.Debugf("[security.OIDCConfig.verifyBearerToken] Failed to verify bearer token: %v", err)
+		return false
+	}
+	if !c.isSubjectAllowed(idToken.Subject) {
+		logr.Warnf("[security.OIDCConfig.verifyBearerToken] Subject '%s' is not in the list of allowed subjects", idToken.Subject)
+		return false
+	}
+	if ttl := time.Until(idToken.Expiry); ttl > 0 {
+		cache.SetWithTTL(rawToken, idToken.Subject, ttl)
+	}
+	return true
 }
 
 func (c *OIDCConfig) setSessionCookie(w http.ResponseWriter, idToken *oidc.IDToken) {
