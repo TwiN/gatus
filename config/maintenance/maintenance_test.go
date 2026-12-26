@@ -366,6 +366,31 @@ func TestConfig_MaintenanceEndsDuringStartHour(t *testing.T) {
 	})
 }
 
+func TestConfig_MaintenanceOnClockChangeDay(t *testing.T) {
+	for _, now := range []string{"2027-03-07 23:30", "2027-03-14 23:30", "2027-11-07 23:30"} {
+		t.Run(now, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				location, err := time.LoadLocation("America/New_York")
+				if err != nil {
+					t.Fatal(err)
+				}
+				at, err := time.ParseInLocation("2006-01-02 15:04", now, location)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Until(at))
+				cfg := Config{Start: "23:00", Duration: time.Hour, Timezone: "America/New_York"}
+				if err := cfg.ValidateAndSetDefaults(); err != nil {
+					t.Fatal(err)
+				}
+				if !cfg.IsUnderMaintenance() {
+					t.Errorf("%s should be inside the 23:00 window", now)
+				}
+			})
+		})
+	}
+}
+
 func normalizeHour(hour int) int {
 	if hour < 0 {
 		return hour + 24
