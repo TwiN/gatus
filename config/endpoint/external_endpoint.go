@@ -55,6 +55,10 @@ type ExternalEndpoint struct {
 	// call, or every heartbeat tick / pushed result would see a zero value and
 	// re-send the alert, ignoring minimum-reminder-interval (#1765).
 	LastReminderSent time.Time `yaml:"-"`
+
+	// LastHeartbeatFailure is the timestamp of the last failed result created by the heartbeat itself,
+	// which must not be mistaken for a pushed result on the next heartbeat check.
+	LastHeartbeatFailure time.Time `yaml:"-"`
 }
 
 // ValidateAndSetDefaults validates the ExternalEndpoint and sets the default values
