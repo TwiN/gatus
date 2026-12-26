@@ -87,6 +87,10 @@ type Config struct {
 	// StoreCookies determines whether cookies are stored and included across requests.
 	StoreCookies bool `yaml:"store-cookies,omitempty"`
 
+	// DisableKeepAlives is set during endpoint validation when a fresh TLS
+	// handshake is needed for each certificate-expiration check.
+	DisableKeepAlives bool `yaml:"-"`
+
 	httpClient *http.Client
 }
 
@@ -229,6 +233,7 @@ func (c *Config) getHTTPClient() *http.Client {
 			Transport: &http.Transport{
 				MaxIdleConns:        100,
 				MaxIdleConnsPerHost: 20,
+				DisableKeepAlives:   c.DisableKeepAlives,
 				Proxy:               http.ProxyFromEnvironment,
 				TLSClientConfig:     tlsConfig,
 			},

@@ -245,6 +245,12 @@ func (e *Endpoint) ValidateAndSetDefaults() error {
 			return fmt.Errorf("%v: %w", ErrInvalidConditionFormat, err)
 		}
 	}
+	// TLS state belongs to the connection, not the request. A pooled HTTP
+	// connection can report the old certificate indefinitely after a renewal.
+	// Only certificate-checking endpoints need a fresh connection every time.
+	if e.Type() == TypeHTTP && e.needsFreshCertificate() {
+		e.ClientConfig.DisableKeepAlives = true
+	}
 	for _, maintenanceWindow := range e.MaintenanceWindows {
 		if err := maintenanceWindow.ValidateAndSetDefaults(); err != nil {
 			return err
@@ -600,6 +606,22 @@ func (e *Endpoint) needsToReadBody() bool {
 			if strings.Contains(value, BodyPlaceholder) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// needsFreshCertificate checks whether the endpoint uses the certificate expiration
+// in a condition or stores it for later evaluation by another endpoint in a suite.
+func (e *Endpoint) needsFreshCertificate() bool {
+	for _, condition := range e.Conditions {
+		if strings.Contains(string(condition), CertificateExpirationPlaceholder) {
+			return true
+		}
+	}
+	for _, value := range e.Store {
+		if strings.Contains(value, CertificateExpirationPlaceholder) {
+			return true
 		}
 	}
 	return false
