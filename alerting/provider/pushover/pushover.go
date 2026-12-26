@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"unicode/utf8"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -22,6 +23,7 @@ const (
 var (
 	ErrInvalidApplicationToken = errors.New("application-token must be 30 characters long")
 	ErrInvalidUserKey          = errors.New("user-key must be 30 characters long")
+	ErrInvalidURL              = errors.New("url must not exceed 512 characters")
 	ErrInvalidPriority         = errors.New("priority and resolved-priority must be between -2 and 2")
 	ErrInvalidDevice           = errors.New("device name must have 25 characters or less")
 )
@@ -37,6 +39,9 @@ type Config struct {
 	// The title of your message
 	// default: "Gatus: <endpoint>""
 	Title string `yaml:"title,omitempty"`
+
+	// Supplementary URL displayed with the message (https://pushover.net/api#urls)
+	URL string `yaml:"url,omitempty"`
 
 	// Priority of all messages, ranging from -2 (very low) to 2 (Emergency)
 	// default: 0
@@ -73,6 +78,9 @@ func (cfg *Config) Validate() error {
 	if len(cfg.UserKey) != 30 {
 		return ErrInvalidUserKey
 	}
+	if utf8.RuneCountInString(cfg.URL) > 512 {
+		return ErrInvalidURL
+	}
 	if cfg.Priority < -2 || cfg.Priority > 2 || cfg.ResolvedPriority < -2 || cfg.ResolvedPriority > 2 {
 		return ErrInvalidPriority
 	}
@@ -91,6 +99,9 @@ func (cfg *Config) Merge(override *Config) {
 	}
 	if len(override.Title) > 0 {
 		cfg.Title = override.Title
+	}
+	if len(override.URL) > 0 {
+		cfg.URL = override.URL
 	}
 	if override.Priority != 0 {
 		cfg.Priority = override.Priority
@@ -152,6 +163,7 @@ type Body struct {
 	User     string `json:"user"`
 	Title    string `json:"title,omitempty"`
 	Message  string `json:"message"`
+	URL      string `json:"url,omitempty"`
 	Priority int    `json:"priority"`
 	Html     int    `json:"html"`
 	Sound    string `json:"sound,omitempty"`
@@ -191,6 +203,7 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 		User:     cfg.UserKey,
 		Title:    title,
 		Message:  message,
+		URL:      cfg.URL,
 		Priority: priority,
 		Html:     1,
 		Sound:    cfg.Sound,

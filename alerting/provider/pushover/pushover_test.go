@@ -3,12 +3,14 @@ package pushover
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
 	"github.com/TwiN/gatus/v5/config/endpoint"
 	"github.com/TwiN/gatus/v5/test"
+	"gopkg.in/yaml.v3"
 )
 
 func TestPushoverAlertProvider_IsValid(t *testing.T) {
@@ -206,6 +208,71 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 				t.Error("expected body to be valid JSON, got error:", err.Error())
 			}
 		})
+	}
+}
+
+func TestAlertProvider_SupplementaryURL(t *testing.T) {
+	t.Parallel()
+	ep := &endpoint.Endpoint{Name: "website", URL: "https://example.org/health?a=1&b=2"}
+	const statusURL = "https://status.example.org"
+	scenarios := []struct {
+		name     string
+		config   string
+		override map[string]any
+		resolved bool
+		wantURL  string
+	}{
+		{name: "unset"},
+		{name: "provider", config: "url: " + statusURL, wantURL: statusURL},
+		{name: "inherited", config: "url: " + statusURL, override: map[string]any{"title": "Status"}, wantURL: statusURL},
+		{name: "alert", override: map[string]any{"url": ep.URL}, wantURL: ep.URL},
+		{name: "resolved-override", config: "url: " + statusURL, override: map[string]any{"url": ep.URL}, resolved: true, wantURL: ep.URL},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			provider := AlertProvider{DefaultConfig: Config{
+				ApplicationToken: "aTokenWithLengthOf30characters",
+				UserKey:          "aTokenWithLengthOf30characters",
+			}}
+			if err := yaml.Unmarshal([]byte(scenario.config), &provider); err != nil {
+				t.Fatal(err)
+			}
+			a := &alert.Alert{ProviderOverride: scenario.override}
+			cfg, err := provider.GetConfig(ep.Group, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var body map[string]any
+			if err := json.Unmarshal(provider.buildRequestBody(cfg, ep, a, &endpoint.Result{}, scenario.resolved), &body); err != nil {
+				t.Fatal(err)
+			}
+			got, present := body["url"]
+			if scenario.wantURL == "" {
+				if present {
+					t.Errorf("expected no supplementary URL, got %v", got)
+				}
+			} else if got != scenario.wantURL {
+				t.Errorf("expected supplementary URL %q, got %v", scenario.wantURL, got)
+			}
+		})
+	}
+}
+
+func TestAlertProvider_SupplementaryURLLength(t *testing.T) {
+	t.Parallel()
+	provider := AlertProvider{DefaultConfig: Config{
+		ApplicationToken: "aTokenWithLengthOf30characters",
+		UserKey:          "aTokenWithLengthOf30characters",
+	}}
+	const prefix = "https://example.org/"
+	link := prefix + strings.Repeat("é", 512-len(prefix))
+	a := &alert.Alert{ProviderOverride: map[string]any{"url": link}}
+	if err := provider.ValidateOverrides("", a); err != nil {
+		t.Fatalf("expected a 512-character URL to be valid: %v", err)
+	}
+	a.ProviderOverride["url"] = link + "x"
+	if err := provider.ValidateOverrides("", a); err == nil {
+		t.Error("expected a 513-character URL to be rejected")
 	}
 }
 

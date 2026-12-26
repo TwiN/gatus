@@ -2032,12 +2032,17 @@ endpoints:
 | `alerting.pushover.application-token` | Pushover application token                                                                                   | `""`                  |
 | `alerting.pushover.user-key`          | User or group key                                                                                            | `""`                  |
 | `alerting.pushover.title`             | Fixed title for all messages sent via Pushover                                                               | `"Gatus: <endpoint>"` |
+| `alerting.pushover.url`               | [Supplementary URL](https://pushover.net/api#urls) to open from the notification (up to 512 characters)      | `""`                  |
 | `alerting.pushover.priority`          | Priority of all messages, ranging from -2 (very low) to 2 (emergency)                                        | `0`                   |
 | `alerting.pushover.resolved-priority` | Override the priority of messages on resolved, ranging from -2 (very low) to 2 (emergency)                   | `0`                   |
 | `alerting.pushover.sound`             | Sound of all messages<br />See [sounds](https://pushover.net/api#sounds) for all valid choices.              | `""`                  |
 | `alerting.pushover.ttl`               | Set the Time-to-live of the message to be automatically deleted from pushover notifications                  | `0`                   |
 | `alerting.pushover.device`            | Device to send the message to (optional)<br/>See [devices](https://pushover.net/api#identifiers) for details | `""` (all devices)    |
 | `alerting.pushover.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)                   | N/A                   |
+
+Set `alerting.pushover.url` to link all notifications to a status page, or use `provider-override.url` for one alert.
+The example below uses a YAML anchor to link to the monitored endpoint in both triggered and resolved notifications.
+Only share URLs that are safe to send to Pushover.
 
 ```yaml
 alerting:
@@ -2047,7 +2052,7 @@ alerting:
 
 endpoints:
   - name: website
-    url: "https://twin.sh/health"
+    url: &website-url "https://twin.sh/health"
     interval: 30s
     conditions:
       - "[STATUS] == 200"
@@ -2059,6 +2064,8 @@ endpoints:
         success-threshold: 5
         send-on-resolved: true
         description: "healthcheck failed"
+        provider-override:
+          url: *website-url
 ```
 
 
