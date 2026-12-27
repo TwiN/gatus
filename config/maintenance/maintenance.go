@@ -120,7 +120,17 @@ func (c *Config) IsUnderMaintenance() bool {
 		// to have any maintenance, so we can just return false.
 		return false
 	}
-	startOfMaintenancePeriod := dayWhereMaintenancePeriodWouldStart.Add(c.durationToStartFromMidnight)
+	// Build the start from wall-clock fields rather than adding elapsed time to
+	// midnight, so the window opens at the configured local time even on days
+	// where clocks spring forward or fall back.
+	startOfMaintenancePeriod := time.Date(
+		dayWhereMaintenancePeriodWouldStart.Year(),
+		dayWhereMaintenancePeriodWouldStart.Month(),
+		dayWhereMaintenancePeriodWouldStart.Day(),
+		int(c.durationToStartFromMidnight.Hours()),
+		int(c.durationToStartFromMidnight.Minutes())%60,
+		0, 0, now.Location(),
+	)
 	endOfMaintenancePeriod := startOfMaintenancePeriod.Add(c.Duration)
 	return now.After(startOfMaintenancePeriod) && now.Before(endOfMaintenancePeriod)
 }
