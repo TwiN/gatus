@@ -27,7 +27,8 @@ const (
 )
 
 var (
-	defaultDarkMode = true
+	defaultDarkMode          = true
+	defaultOpenLinksInNewTab = true
 
 	ErrButtonValidationFailed = errors.New("invalid button configuration: missing required name or link")
 	ErrInvalidDefaultSortBy   = errors.New("invalid default-sort-by value: must be 'name', 'group', or 'health'")
@@ -50,6 +51,7 @@ type Config struct {
 	DefaultSortBy           string   `yaml:"default-sort-by,omitempty"`        // DefaultSortBy is the default sort option ('name', 'group', 'health')
 	DefaultFilterBy         string   `yaml:"default-filter-by,omitempty"`      // DefaultFilterBy is the default filter option ('none', 'failing', 'unstable')
 	LoginSubtitle           string   `yaml:"login-subtitle,omitempty"`         // LoginSubtitle is the subtitle displayed on the OIDC login page
+	OpenLinksInNewTab       *bool    `yaml:"open-links-in-new-tab,omitempty"`  // OpenLinksInNewTab is a flag to open the logo link and the buttons in a new tab
 	//////////////////////////////////////////////
 	// Non-configurable - used for UI rendering //
 	//////////////////////////////////////////////
@@ -61,6 +63,13 @@ func (cfg *Config) IsDarkMode() bool {
 		return *cfg.DarkMode
 	}
 	return defaultDarkMode
+}
+
+func (cfg *Config) IsOpenLinksInNewTab() bool {
+	if cfg.OpenLinksInNewTab != nil {
+		return *cfg.OpenLinksInNewTab
+	}
+	return defaultOpenLinksInNewTab
 }
 
 // Button is the configuration for a button on the UI
@@ -98,6 +107,7 @@ func GetDefaultConfig() *Config {
 		DefaultSortBy:          defaultSortBy,
 		DefaultFilterBy:        defaultFilterBy,
 		LoginSubtitle:          defaultLoginSubtitle,
+		OpenLinksInNewTab:      &defaultOpenLinksInNewTab,
 		MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
 		Favicon: Favicon{
 			Default:   defaultFavicon,
@@ -148,6 +158,9 @@ func (cfg *Config) ValidateAndSetDefaults() error {
 	}
 	if len(cfg.LoginSubtitle) == 0 {
 		cfg.LoginSubtitle = defaultLoginSubtitle
+	}
+	if cfg.OpenLinksInNewTab == nil {
+		cfg.OpenLinksInNewTab = &defaultOpenLinksInNewTab
 	}
 	if len(cfg.Favicon.Default) == 0 {
 		cfg.Favicon.Default = defaultFavicon

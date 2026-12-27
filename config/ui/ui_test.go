@@ -53,8 +53,12 @@ func TestConfig_ValidateAndSetDefaults(t *testing.T) {
 		if cfg.LoginSubtitle != defaultLoginSubtitle {
 			t.Errorf("expected LoginSubtitle to be %s, got %s", defaultLoginSubtitle, cfg.LoginSubtitle)
 		}
+		if cfg.OpenLinksInNewTab == nil || *cfg.OpenLinksInNewTab != defaultOpenLinksInNewTab {
+			t.Errorf("expected OpenLinksInNewTab to be %t", defaultOpenLinksInNewTab)
+		}
 	})
 	t.Run("custom-values", func(t *testing.T) {
+		openLinksInNewTab := false
 		cfg := &Config{
 			Title:               "Custom Title",
 			Description:         "Custom Description",
@@ -66,6 +70,7 @@ func TestConfig_ValidateAndSetDefaults(t *testing.T) {
 			DefaultSortBy:       "health",
 			DefaultFilterBy:     "failing",
 			LoginSubtitle:       "Welcome",
+			OpenLinksInNewTab:   &openLinksInNewTab,
 		}
 		if err := cfg.ValidateAndSetDefaults(); err != nil {
 			t.Error("expected no error, got", err.Error())
@@ -99,6 +104,9 @@ func TestConfig_ValidateAndSetDefaults(t *testing.T) {
 		}
 		if cfg.LoginSubtitle != "Welcome" {
 			t.Errorf("expected LoginSubtitle to be preserved, got %s", cfg.LoginSubtitle)
+		}
+		if cfg.IsOpenLinksInNewTab() {
+			t.Error("expected OpenLinksInNewTab to be preserved, got true")
 		}
 	})
 	t.Run("partial-custom-values", func(t *testing.T) {
@@ -193,6 +201,42 @@ func TestGetDefaultConfig(t *testing.T) {
 	}
 	if defaultConfig.LoginSubtitle != defaultLoginSubtitle {
 		t.Error("expected GetDefaultConfig() to return defaultLoginSubtitle, got", defaultConfig.LoginSubtitle)
+	}
+	if defaultConfig.IsOpenLinksInNewTab() != defaultOpenLinksInNewTab {
+		t.Error("expected GetDefaultConfig() to return defaultOpenLinksInNewTab, got", defaultConfig.IsOpenLinksInNewTab())
+	}
+}
+
+func TestConfig_IsOpenLinksInNewTab(t *testing.T) {
+	enabled, disabled := true, false
+	scenarios := []struct {
+		Name              string
+		OpenLinksInNewTab *bool
+		ExpectedValue     bool
+	}{
+		{
+			Name:              "unset",
+			OpenLinksInNewTab: nil,
+			ExpectedValue:     defaultOpenLinksInNewTab,
+		},
+		{
+			Name:              "enabled",
+			OpenLinksInNewTab: &enabled,
+			ExpectedValue:     true,
+		},
+		{
+			Name:              "disabled",
+			OpenLinksInNewTab: &disabled,
+			ExpectedValue:     false,
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			cfg := &Config{OpenLinksInNewTab: scenario.OpenLinksInNewTab}
+			if cfg.IsOpenLinksInNewTab() != scenario.ExpectedValue {
+				t.Errorf("expected IsOpenLinksInNewTab to return %t, got %t", scenario.ExpectedValue, cfg.IsOpenLinksInNewTab())
+			}
+		})
 	}
 }
 
