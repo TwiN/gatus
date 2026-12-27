@@ -2,6 +2,9 @@ package custom
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,9 +17,29 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+const (
+	// SignatureSchemeGitHub adds a X-Hub-Signature-256 header containing the hex-encoded
+	// HMAC-SHA256 of the request body, prefixed with "sha256=", like GitHub webhooks do
+	SignatureSchemeGitHub = "github"
+
+	headerSignature = "X-Hub-Signature-256"
+
+	signaturePrefix = "sha256="
+)
+
 var (
 	ErrURLNotSet = errors.New("url not set")
+
+	ErrSignatureSchemeInvalid = errors.New("signature scheme must be one of [github]")
+	ErrSignatureSecretNotSet  = errors.New("signature secret must be set when signature is configured")
 )
+
+// SignatureConfig is the signature configuration of the alert provider configuration
+type SignatureConfig struct {
+	Scheme string `yaml:"scheme,omitempty"`
+
+	Secret string `yaml:"secret,omitempty"`
+}
 
 type Config struct {
 	URL          string                       `yaml:"url"`
@@ -24,6 +47,7 @@ type Config struct {
 	Body         string                       `yaml:"body,omitempty"`
 	Headers      map[string]string            `yaml:"headers,omitempty"`
 	Placeholders map[string]map[string]string `yaml:"placeholders,omitempty"`
+	Signature    *SignatureConfig             `yaml:"signature,omitempty"`
 
 	// ClientConfig is the configuration of the client used to communicate with the provider's target
 	ClientConfig *client.Config `yaml:"client,omitempty"`
@@ -32,6 +56,14 @@ type Config struct {
 func (cfg *Config) Validate() error {
 	if len(cfg.URL) == 0 {
 		return ErrURLNotSet
+	}
+	if cfg.Signature != nil {
+		if cfg.Signature.Scheme != SignatureSchemeGitHub {
+			return ErrSignatureSchemeInvalid
+		}
+		if len(cfg.Signature.Secret) == 0 {
+			return ErrSignatureSecretNotSet
+		}
 	}
 	return nil
 }
@@ -54,6 +86,20 @@ func (cfg *Config) Merge(override *Config) {
 	}
 	if len(override.Placeholders) > 0 {
 		cfg.Placeholders = override.Placeholders
+	}
+	if override.Signature != nil {
+		// Copy before mutating, since cfg may share the pointer with the provider's default configuration
+		signature := SignatureConfig{}
+		if cfg.Signature != nil {
+			signature = *cfg.Signature
+		}
+		if len(override.Signature.Scheme) > 0 {
+			signature.Scheme = override.Signature.Scheme
+		}
+		if len(override.Signature.Secret) > 0 {
+			signature.Secret = override.Signature.Secret
+		}
+		cfg.Signature = &signature
 	}
 }
 
@@ -144,6 +190,12 @@ func (provider *AlertProvider) buildHTTPRequest(cfg *Config, ep *endpoint.Endpoi
 	request, _ := http.NewRequest(method, url, bodyBuffer)
 	for k, v := range cfg.Headers {
 		request.Header.Set(k, v)
+	}
+	// Sign the rendered body after cfg.Headers so that a static header cannot overwrite the signature
+	if cfg.Signature != nil && cfg.Signature.Scheme == SignatureSchemeGitHub {
+		mac := hmac.New(sha256.New, []byte(cfg.Signature.Secret))
+		mac.Write(bodyBuffer.Bytes())
+		request.Header.Set(headerSignature, signaturePrefix+hex.EncodeToString(mac.Sum(nil)))
 	}
 	return request
 }
