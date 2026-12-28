@@ -60,6 +60,18 @@ func TestCreateExternalEndpointResult(t *testing.T) {
 			ExpectedCode:                   401,
 		},
 		{
+			Name:                           "token-prefix",
+			Path:                           "/api/v1/endpoints/g_n/external?success=true",
+			AuthorizationHeaderBearerToken: "Bearer toke",
+			ExpectedCode:                   401,
+		},
+		{
+			Name:                           "token-with-extra-suffix",
+			Path:                           "/api/v1/endpoints/g_n/external?success=true",
+			AuthorizationHeaderBearerToken: "Bearer tokenx",
+			ExpectedCode:                   401,
+		},
+		{
 			Name:                           "bad-key",
 			Path:                           "/api/v1/endpoints/bad_key/external?success=true",
 			AuthorizationHeaderBearerToken: "Bearer token",

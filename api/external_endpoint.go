@@ -1,6 +1,7 @@
 package api
 
 import (
+	"crypto/subtle"
 	"errors"
 	"strings"
 	"time"
@@ -38,7 +39,8 @@ func CreateExternalEndpointResult(cfg *config.Config) fiber.Handler {
 			logr.Errorf("[api.CreateExternalEndpointResult] External endpoint with key=%s not found", key)
 			return c.Status(404).SendString("not found")
 		}
-		if externalEndpoint.Token != token {
+		// Compare in constant time so the response time does not leak how much of the token matched
+		if subtle.ConstantTimeCompare([]byte(externalEndpoint.Token), []byte(token)) != 1 {
 			logr.Errorf("[api.CreateExternalEndpointResult] Invalid token for external endpoint with key=%s", key)
 			return c.Status(401).SendString("invalid token")
 		}
