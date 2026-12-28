@@ -2,6 +2,7 @@ package security
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
@@ -16,6 +17,11 @@ import (
 
 const (
 	DefaultOIDCSessionTTL = 8 * time.Hour
+)
+
+var (
+	oidcInitMaxAttempts = 3
+	oidcInitRetryDelay  = 3 * time.Second
 )
 
 // OIDCConfig is the configuration for OIDC authentication
@@ -41,11 +47,31 @@ func (c *OIDCConfig) ValidateAndSetDefaults() bool {
 }
 
 func (c *OIDCConfig) initialize() error {
-	logr.Infof("[security.OIDCConfig.initialize] Connecting to OIDC provider at '%s'", c.IssuerURL)
-	provider, err := oidc.NewProvider(context.Background(), c.IssuerURL)
-	if err != nil {
+	parsedURL, err := url.Parse(c.IssuerURL)
+	if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || len(parsedURL.Hostname()) == 0 {
+		if err == nil {
+			err = fmt.Errorf("invalid OIDC issuer URL '%s'", c.IssuerURL)
+		}
 		logr.Errorf("[security.OIDCConfig.initialize] Failed to query OIDC provider '%s': %s", c.IssuerURL, err.Error())
 		return err
+	}
+	logr.Infof("[security.OIDCConfig.initialize] Connecting to OIDC provider at '%s'", c.IssuerURL)
+	maxAttempts := max(oidcInitMaxAttempts, 1)
+	retryDelay := oidcInitRetryDelay
+	var provider *oidc.Provider
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		provider, err = oidc.NewProvider(context.Background(), c.IssuerURL)
+		if err == nil {
+			break
+		}
+		if attempt < maxAttempts {
+			logr.Warnf("[security.OIDCConfig.initialize] Failed to query OIDC provider '%s' (attempt %d/%d), retrying in %s: %s", c.IssuerURL, attempt, maxAttempts, retryDelay, strings.TrimSpace(err.Error()))
+			time.Sleep(retryDelay)
+		}
+	}
+	if err != nil {
+		logr.Errorf("[security.OIDCConfig.initialize] Failed to query OIDC provider '%s' after %d attempts: %s", c.IssuerURL, maxAttempts, strings.TrimSpace(err.Error()))
+		return fmt.Errorf("failed to query OIDC provider after %d attempts: %w", maxAttempts, err)
 	}
 	logr.Infof("[security.OIDCConfig.initialize] Successfully discovered OIDC provider at '%s'", c.IssuerURL)
 	c.verifier = provider.Verifier(&oidc.Config{ClientID: c.ClientID})
