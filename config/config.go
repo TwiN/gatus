@@ -600,6 +600,10 @@ func ValidateSecurityConfig(config *Config) error {
 func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoint.Endpoint, externalEndpoints []*endpoint.ExternalEndpoint, suites []*suite.Suite) {
 	if alertingConfig == nil {
 		logr.Info("[config.ValidateAlertingConfig] Alerting is not configured")
+		// Still report alerts declared on endpoints/suites so misconfigurations surface at startup.
+		for _, warning := range findUnconfiguredEndpointAlerts(nil, endpoints, externalEndpoints, suites) {
+			logr.Warnf("[config.ValidateAlertingConfig] %s", warning)
+		}
 		return
 	}
 	alertTypes := []alert.Type{
@@ -711,6 +715,40 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 		}
 	}
 	logr.Infof("[config.ValidateAlertingConfig] configuredProviders=%s; ignoredProviders=%s", validProviders, invalidProviders)
+	for _, warning := range findUnconfiguredEndpointAlerts(validProviders, endpoints, externalEndpoints, suites) {
+		logr.Warnf("[config.ValidateAlertingConfig] %s", warning)
+	}
+}
+
+// findUnconfiguredEndpointAlerts returns warning messages for alerts whose type
+// does not match any provider in validProviders. Kept side-effect free so callers
+// decide whether to log warnings or reject the config.
+func findUnconfiguredEndpointAlerts(validProviders []alert.Type, endpoints []*endpoint.Endpoint, externalEndpoints []*endpoint.ExternalEndpoint, suites []*suite.Suite) []string {
+	valid := make(map[alert.Type]bool, len(validProviders))
+	for _, alertType := range validProviders {
+		valid[alertType] = true
+	}
+	var warnings []string
+	checkAlerts := func(owner string, alerts []*alert.Alert) {
+		for _, endpointAlert := range alerts {
+			if !valid[endpointAlert.Type] {
+				warnings = append(warnings, fmt.Sprintf("%s references unknown or unconfigured alert type=%s", owner, endpointAlert.Type))
+			}
+		}
+	}
+	for _, ep := range endpoints {
+		checkAlerts(fmt.Sprintf("endpoint with key=%s", ep.Key()), ep.Alerts)
+	}
+	for _, ee := range externalEndpoints {
+		checkAlerts(fmt.Sprintf("external endpoint with key=%s", ee.Key()), ee.Alerts)
+	}
+	for _, s := range suites {
+		// Suite endpoints only receive s.Group later in ValidateSuitesConfig, so identify them by name and suite key.
+		for _, ep := range s.Endpoints {
+			checkAlerts(fmt.Sprintf("endpoint with name=%s in suite with key=%s", ep.Name, s.Key()), ep.Alerts)
+		}
+	}
+	return warnings
 }
 
 func ValidateAndSetConcurrencyDefaults(config *Config) {
