@@ -2,6 +2,9 @@ package custom
 
 import (
 	"bytes"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -14,9 +17,34 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-var (
-	ErrURLNotSet = errors.New("url not set")
+const (
+	// SignatureSchemeGitHub computes HMAC-SHA256 over the rendered body and sends it
+	// in the X-Hub-Signature-256 header formatted as "sha256=<hex>".
+	SignatureSchemeGitHub = "github"
+	githubSignatureHeader = "X-Hub-Signature-256"
 )
+
+var (
+	ErrURLNotSet                  = errors.New("url not set")
+	ErrUnsupportedSignatureScheme = errors.New("unsupported signature scheme")
+	ErrSignatureSecretNotSet      = errors.New("signature secret not set")
+)
+
+// SignatureConfig configures optional HMAC request signing for custom alerts.
+type SignatureConfig struct {
+	Scheme string `yaml:"scheme"`
+	Secret string `yaml:"secret"`
+}
+
+func (s *SignatureConfig) Validate() error {
+	if s.Scheme != SignatureSchemeGitHub {
+		return ErrUnsupportedSignatureScheme
+	}
+	if len(s.Secret) == 0 {
+		return ErrSignatureSecretNotSet
+	}
+	return nil
+}
 
 type Config struct {
 	URL          string                       `yaml:"url"`
@@ -24,6 +52,7 @@ type Config struct {
 	Body         string                       `yaml:"body,omitempty"`
 	Headers      map[string]string            `yaml:"headers,omitempty"`
 	Placeholders map[string]map[string]string `yaml:"placeholders,omitempty"`
+	Signature    *SignatureConfig             `yaml:"signature,omitempty"`
 
 	// ClientConfig is the configuration of the client used to communicate with the provider's target
 	ClientConfig *client.Config `yaml:"client,omitempty"`
@@ -32,6 +61,11 @@ type Config struct {
 func (cfg *Config) Validate() error {
 	if len(cfg.URL) == 0 {
 		return ErrURLNotSet
+	}
+	if cfg.Signature != nil {
+		if err := cfg.Signature.Validate(); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -54,6 +88,22 @@ func (cfg *Config) Merge(override *Config) {
 	}
 	if len(override.Placeholders) > 0 {
 		cfg.Placeholders = override.Placeholders
+	}
+	if override.Signature != nil {
+		if cfg.Signature == nil {
+			sig := *override.Signature
+			cfg.Signature = &sig
+		} else {
+			// Copy before mutating so DefaultConfig.Signature is never modified in place.
+			sig := *cfg.Signature
+			if len(override.Signature.Scheme) > 0 {
+				sig.Scheme = override.Signature.Scheme
+			}
+			if len(override.Signature.Secret) > 0 {
+				sig.Secret = override.Signature.Secret
+			}
+			cfg.Signature = &sig
+		}
 	}
 }
 
@@ -140,12 +190,32 @@ func (provider *AlertProvider) buildHTTPRequest(cfg *Config, ep *endpoint.Endpoi
 	if len(method) == 0 {
 		method = http.MethodGet
 	}
-	bodyBuffer := bytes.NewBuffer([]byte(body))
+	bodyBytes := []byte(body)
+	bodyBuffer := bytes.NewBuffer(bodyBytes)
 	request, _ := http.NewRequest(method, url, bodyBuffer)
 	for k, v := range cfg.Headers {
 		request.Header.Set(k, v)
 	}
+	if cfg.Signature != nil {
+		if headerName, headerValue, err := computeSignature(cfg.Signature, bodyBytes); err == nil {
+			request.Header.Set(headerName, headerValue)
+		}
+	}
 	return request
+}
+
+func computeSignature(cfg *SignatureConfig, body []byte) (headerName, headerValue string, err error) {
+	if cfg == nil {
+		return "", "", nil
+	}
+	switch cfg.Scheme {
+	case SignatureSchemeGitHub:
+		mac := hmac.New(sha256.New, []byte(cfg.Secret))
+		mac.Write(body)
+		return githubSignatureHeader, "sha256=" + hex.EncodeToString(mac.Sum(nil)), nil
+	default:
+		return "", "", ErrUnsupportedSignatureScheme
+	}
 }
 
 // GetAlertStatePlaceholderValue returns the Placeholder value for ALERT_TRIGGERED_OR_RESOLVED if configured

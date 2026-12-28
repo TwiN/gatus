@@ -1,6 +1,10 @@
 package custom
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,6 +27,42 @@ func TestAlertProvider_Validate(t *testing.T) {
 		validProvider := AlertProvider{DefaultConfig: Config{URL: "https://example.com"}}
 		if err := validProvider.Validate(); err != nil {
 			t.Error("provider should've been valid")
+		}
+	})
+	t.Run("valid-provider-with-github-signature", func(t *testing.T) {
+		validProvider := AlertProvider{DefaultConfig: Config{
+			URL:       "https://example.com",
+			Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: "top-secret"},
+		}}
+		if err := validProvider.Validate(); err != nil {
+			t.Errorf("provider should've been valid, got: %v", err)
+		}
+	})
+	t.Run("invalid-provider-unsupported-signature-scheme", func(t *testing.T) {
+		invalidProvider := AlertProvider{DefaultConfig: Config{
+			URL:       "https://example.com",
+			Signature: &SignatureConfig{Scheme: "unknown", Secret: "top-secret"},
+		}}
+		if err := invalidProvider.Validate(); !errors.Is(err, ErrUnsupportedSignatureScheme) {
+			t.Errorf("expected ErrUnsupportedSignatureScheme, got: %v", err)
+		}
+	})
+	t.Run("invalid-provider-empty-signature-secret", func(t *testing.T) {
+		invalidProvider := AlertProvider{DefaultConfig: Config{
+			URL:       "https://example.com",
+			Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: ""},
+		}}
+		if err := invalidProvider.Validate(); !errors.Is(err, ErrSignatureSecretNotSet) {
+			t.Errorf("expected ErrSignatureSecretNotSet, got: %v", err)
+		}
+	})
+	t.Run("invalid-provider-empty-signature-scheme", func(t *testing.T) {
+		invalidProvider := AlertProvider{DefaultConfig: Config{
+			URL:       "https://example.com",
+			Signature: &SignatureConfig{Scheme: "", Secret: "top-secret"},
+		}}
+		if err := invalidProvider.Validate(); !errors.Is(err, ErrUnsupportedSignatureScheme) {
+			t.Errorf("expected ErrUnsupportedSignatureScheme, got: %v", err)
 		}
 	})
 }
@@ -462,4 +502,167 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAlertProvider_buildHTTPRequestWithSignature(t *testing.T) {
+	secret := "my-webhook-secret"
+	desc := "service unreachable"
+	provider := &AlertProvider{
+		DefaultConfig: Config{
+			URL:    "https://gateway.example.com/webhooks/ops",
+			Method: http.MethodPost,
+			Body:   `{"endpoint":"[ENDPOINT_NAME]","status":"[ALERT_TRIGGERED_OR_RESOLVED]","description":"[ALERT_DESCRIPTION]"}`,
+			Headers: map[string]string{
+				"Content-Type":        "application/json",
+				"X-Hub-Signature-256": "sha256=should-be-overwritten",
+			},
+			Signature: &SignatureConfig{
+				Scheme: SignatureSchemeGitHub,
+				Secret: secret,
+			},
+		},
+	}
+
+	req := provider.buildHTTPRequest(
+		&provider.DefaultConfig,
+		&endpoint.Endpoint{Name: "api", Group: "core", URL: "https://example.com/health"},
+		&alert.Alert{Description: &desc},
+		&endpoint.Result{},
+		false,
+	)
+
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		t.Fatalf("failed to read request body: %v", err)
+	}
+	expectedBody := `{"endpoint":"api","status":"TRIGGERED","description":"service unreachable"}`
+	if string(body) != expectedBody {
+		t.Fatalf("expected body %q, got %q", expectedBody, string(body))
+	}
+
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	expectedSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if got := req.Header.Get("X-Hub-Signature-256"); got != expectedSig {
+		t.Errorf("expected X-Hub-Signature-256 header %q, got %q", expectedSig, got)
+	}
+}
+
+func TestAlertProvider_buildHTTPRequestWithoutSignature(t *testing.T) {
+	provider := &AlertProvider{
+		DefaultConfig: Config{
+			URL:    "https://gateway.example.com/webhooks/ops",
+			Method: http.MethodPost,
+			Body:   `{"ok":true}`,
+		},
+	}
+	req := provider.buildHTTPRequest(
+		&provider.DefaultConfig,
+		&endpoint.Endpoint{Name: "api"},
+		&alert.Alert{},
+		&endpoint.Result{},
+		false,
+	)
+	if got := req.Header.Get("X-Hub-Signature-256"); got != "" {
+		t.Errorf("expected no X-Hub-Signature-256 header, got %q", got)
+	}
+}
+
+func TestAlertProvider_SendWithSignature(t *testing.T) {
+	defer client.InjectHTTPClient(nil)
+	secret := "send-secret"
+	var gotHeader string
+	var gotBody []byte
+	client.InjectHTTPClient(&http.Client{
+		Transport: test.MockRoundTripper(func(r *http.Request) *http.Response {
+			gotHeader = r.Header.Get("X-Hub-Signature-256")
+			gotBody, _ = io.ReadAll(r.Body)
+			return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+		}),
+	})
+	provider := &AlertProvider{
+		DefaultConfig: Config{
+			URL:       "https://gateway.example.com/webhooks/ops",
+			Method:    http.MethodPost,
+			Body:      `{"endpoint":"[ENDPOINT_NAME]"}`,
+			Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: secret},
+		},
+	}
+	if err := provider.Send(&endpoint.Endpoint{Name: "svc"}, &alert.Alert{}, &endpoint.Result{}, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(gotBody)
+	expectedSig := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+	if gotHeader != expectedSig {
+		t.Errorf("expected signature %q, got %q", expectedSig, gotHeader)
+	}
+}
+
+func TestAlertProvider_GetConfig_SignatureOverrides(t *testing.T) {
+	t.Run("partial-override-does-not-mutate-default", func(t *testing.T) {
+		provider := AlertProvider{
+			DefaultConfig: Config{
+				URL:       "https://example.com",
+				Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: "default-secret"},
+			},
+			Overrides: []Override{
+				{
+					Group:  "ops",
+					Config: Config{Signature: &SignatureConfig{Secret: "group-secret"}},
+				},
+			},
+		}
+		got, err := provider.GetConfig("ops", &alert.Alert{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Signature.Scheme != SignatureSchemeGitHub || got.Signature.Secret != "group-secret" {
+			t.Errorf("unexpected merged signature: %+v", got.Signature)
+		}
+		if provider.DefaultConfig.Signature.Secret != "default-secret" {
+			t.Errorf("default signature secret was mutated to %q", provider.DefaultConfig.Signature.Secret)
+		}
+	})
+
+	t.Run("provider-override-secret-takes-precedence", func(t *testing.T) {
+		provider := AlertProvider{
+			DefaultConfig: Config{
+				URL:       "https://example.com",
+				Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: "default-secret"},
+			},
+		}
+		got, err := provider.GetConfig("", &alert.Alert{
+			ProviderOverride: map[string]any{
+				"signature": map[string]any{
+					"secret": "endpoint-secret",
+				},
+			},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got.Signature.Scheme != SignatureSchemeGitHub || got.Signature.Secret != "endpoint-secret" {
+			t.Errorf("unexpected merged signature: %+v", got.Signature)
+		}
+		if provider.DefaultConfig.Signature.Secret != "default-secret" {
+			t.Errorf("default signature secret was mutated to %q", provider.DefaultConfig.Signature.Secret)
+		}
+	})
+
+	t.Run("invalid-override-scheme-fails-validation", func(t *testing.T) {
+		provider := AlertProvider{
+			DefaultConfig: Config{URL: "https://example.com"},
+		}
+		if err := provider.ValidateOverrides("", &alert.Alert{
+			ProviderOverride: map[string]any{
+				"signature": map[string]any{
+					"scheme": "bogus",
+					"secret": "abc",
+				},
+			},
+		}); !errors.Is(err, ErrUnsupportedSignatureScheme) {
+			t.Errorf("expected ErrUnsupportedSignatureScheme, got %v", err)
+		}
+	})
 }

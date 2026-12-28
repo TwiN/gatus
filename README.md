@@ -2679,6 +2679,8 @@ endpoints:
 | `alerting.custom.method`            | Request method                                                                             | `GET`         |
 | `alerting.custom.body`              | Custom alerting request body.                                                              | `""`          |
 | `alerting.custom.headers`           | Custom alerting request headers                                                            | `{}`          |
+| `alerting.custom.signature.scheme`  | Optional HMAC signature scheme for signing the rendered request body. Supported: `github` (`X-Hub-Signature-256: sha256=<hex>`). | `""` |
+| `alerting.custom.signature.secret`  | Secret key used when `alerting.custom.signature.scheme` is set.                            | Required if `signature` is set |
 | `alerting.custom.client`            | Client configuration. <br />See [Client configuration](#client-configuration).             | `{}`          |
 | `alerting.custom.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert) | N/A           |
 | `alerting.custom.overrides`         | List of overrides that may be prioritized over the default configuration                   | `[]`          |
@@ -2742,6 +2744,26 @@ alerting:
 ```
 As a result, the `[ALERT_TRIGGERED_OR_RESOLVED]` in the body of first example of this section would be replaced by
 `partial_outage` when an alert is triggered and `operational` when an alert is resolved.
+
+To authenticate webhook deliveries with a GitHub-style HMAC-SHA256 signature over the rendered request body, configure `signature`:
+```yaml
+alerting:
+  custom:
+    url: "https://gateway.example.com/webhooks/ops"
+    method: "POST"
+    headers:
+      Content-Type: "application/json"
+    signature:
+      scheme: github
+      secret: "${WEBHOOK_SECRET}"
+    body: |
+      {
+        "event": "[ALERT_TRIGGERED_OR_RESOLVED]",
+        "endpoint": "[ENDPOINT_NAME]"
+      }
+```
+This computes `HMAC-SHA256(secret, body)` over the exact body bytes sent after placeholder substitution and sets the
+`X-Hub-Signature-256: sha256=<hex>` header (overwriting any static header with the same name).
 
 
 #### Setting a default alert
