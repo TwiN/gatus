@@ -44,6 +44,11 @@ func TestConvertGroupAndNameToKey(t *testing.T) {
 			Name:           "query&filter",
 			ExpectedOutput: "search_query-filter",
 		},
+		{
+			GroupName:      "Core",
+			Name:           "api 🚨",
+			ExpectedOutput: "core_api-🚨",
+		},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.ExpectedOutput, func(t *testing.T) {
