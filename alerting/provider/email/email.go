@@ -1,16 +1,22 @@
 package email
 
 import (
+	"context"
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"math"
+	"net"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
 	"github.com/TwiN/gatus/v5/config/endpoint"
-	gomail "gopkg.in/mail.v2"
+	"github.com/wneessen/go-mail"
+	"github.com/wneessen/go-mail/smtp"
 	"gopkg.in/yaml.v3"
 )
 
@@ -107,36 +113,128 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	if err != nil {
 		return err
 	}
-	var username string
-	if len(cfg.Username) > 0 {
-		username = cfg.Username
-	} else {
-		username = cfg.From
-	}
+
 	subject, body := provider.buildMessageSubjectAndBody(ep, alert, result, resolved)
-	m := gomail.NewMessage()
-	m.SetHeader("From", cfg.From)
-	m.SetHeader("To", strings.Split(cfg.To, ",")...)
-	m.SetHeader("Subject", subject)
-	m.SetBody("text/plain", body)
-	var d *gomail.Dialer
-	if len(cfg.Password) == 0 {
-		// Get the domain in the From address
-		localName := "localhost"
-		fromParts := strings.Split(cfg.From, `@`)
-		if len(fromParts) == 2 {
-			localName = fromParts[1]
+	message := mail.NewMsg(mail.WithNoDefaultUserAgent())
+	if err := message.From(cfg.From); err != nil {
+		return err
+	}
+	if err := message.To(strings.Split(cfg.To, ",")...); err != nil {
+		return err
+	}
+	message.Subject(subject)
+	message.SetBodyString(mail.TypeTextPlain, body)
+
+	return cfg.sendSMTP(message)
+}
+
+func (cfg *Config) sendSMTP(message *mail.Msg) error {
+	from, err := message.GetSender(false)
+	if err != nil {
+		return err
+	}
+	recipients, err := message.GetRecipients()
+	if err != nil {
+		return err
+	}
+
+	if strings.HasPrefix(cfg.Host, "unix://") {
+		return fmt.Errorf("SMTP host %q must be a hostname or IP address", cfg.Host)
+	}
+	helo := "localhost"
+	if cfg.Password == "" {
+		if parts := strings.Split(cfg.From, "@"); len(parts) == 2 {
+			helo = parts[1]
 		}
-		// Create a dialer with no authentication
-		d = &gomail.Dialer{Host: cfg.Host, Port: cfg.Port, LocalName: localName}
-	} else {
-		// Create an authenticated dialer
-		d = gomail.NewDialer(cfg.Host, cfg.Port, username, cfg.Password)
+	}
+	options := []mail.Option{mail.WithPort(cfg.Port), mail.WithHELO(helo), mail.WithTLSPolicy(mail.TLSOpportunistic)}
+	if cfg.Password != "" {
+		options = append(options, mail.WithTimeout(10*time.Second))
+		if cfg.Port == 465 {
+			options = append(options, mail.WithSSL())
+		}
 	}
 	if cfg.ClientConfig != nil && cfg.ClientConfig.Insecure {
-		d.TLSConfig = &tls.Config{InsecureSkipVerify: true}
+		options = append(options, mail.WithTLSConfig(&tls.Config{ServerName: cfg.Host, InsecureSkipVerify: true}))
 	}
-	return d.DialAndSend(m)
+	sender, err := mail.NewClient(cfg.Host, options...)
+	if err != nil {
+		return err
+	}
+	connection, err := cfg.openSMTPEnvelope(sender, from)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = connection.Quit() }()
+
+	seen := make(map[string]bool, len(recipients))
+	for _, recipient := range recipients {
+		if seen[recipient] {
+			continue
+		}
+		seen[recipient] = true
+		if err := connection.Rcpt(recipient); err != nil {
+			return err
+		}
+	}
+	writer, err := connection.Data()
+	if err != nil {
+		return err
+	}
+	if _, err := message.WriteTo(writer); err != nil {
+		_ = writer.Close()
+		return err
+	}
+	return writer.Close()
+}
+
+func (cfg *Config) openSMTPEnvelope(sender *mail.Client, from string) (*smtp.Client, error) {
+	for attempt := 0; ; attempt++ {
+		connection, err := sender.DialToSMTPClientWithContext(context.Background())
+		if err != nil {
+			return nil, err
+		}
+		if err := cfg.authenticateSMTP(connection); err != nil {
+			_ = connection.Close()
+			return nil, err
+		}
+		err = connection.Mail(from)
+		if err == nil {
+			return connection, nil
+		}
+		_ = connection.Close()
+		var networkError net.Error
+		retryable := errors.Is(err, io.EOF) || (errors.As(err, &networkError) && networkError.Timeout())
+		if attempt > 0 || cfg.Password == "" || !retryable {
+			return nil, err
+		}
+	}
+}
+
+func (cfg *Config) authenticateSMTP(connection *smtp.Client) error {
+	if cfg.Password == "" {
+		return nil
+	}
+	advertised, mechanisms := connection.Extension("AUTH")
+	if !advertised {
+		return nil
+	}
+	username := cfg.Username
+	if username == "" {
+		username = cfg.From
+	}
+	var auth smtp.Auth
+	switch supported := strings.Fields(mechanisms); {
+	case slices.Contains(supported, "CRAM-MD5"):
+		auth = smtp.CRAMMD5Auth(username, cfg.Password)
+	case slices.Contains(supported, "PLAIN"):
+		auth = smtp.PlainAuth("", username, cfg.Password, cfg.Host, false)
+	case slices.Contains(supported, "LOGIN"):
+		auth = smtp.LoginAuth(username, cfg.Password, cfg.Host, false)
+	default:
+		return errors.New("SMTP server does not advertise a supported authentication method")
+	}
+	return connection.Auth(auth)
 }
 
 // buildMessageSubjectAndBody builds the message subject and body
