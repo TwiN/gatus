@@ -1924,14 +1924,15 @@ alerting:
 
 
 #### Configuring PagerDuty alerts
-| Parameter                              | Description                                                                                | Default |
-|:---------------------------------------|:-------------------------------------------------------------------------------------------|:--------|
-| `alerting.pagerduty`                   | Configuration for alerts of type `pagerduty`                                               | `{}`    |
-| `alerting.pagerduty.integration-key`   | PagerDuty Events API v2 integration key                                                    | `""`    |
-| `alerting.pagerduty.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert) | N/A     |
-| `alerting.pagerduty.overrides`         | List of overrides that may be prioritized over the default configuration                   | `[]`    |
-| `alerting.pagerduty.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration        | `""`    |
-| `alerting.pagerduty.overrides[].*`     | See `alerting.pagerduty.*` parameters                                                      | `{}`    |
+| Parameter                                | Description                                                                                                  | Default                                   |
+|:-----------------------------------------|:-------------------------------------------------------------------------------------------------------------|:------------------------------------------|
+| `alerting.pagerduty`                     | Configuration for alerts of type `pagerduty`                                                                 | `{}`                                      |
+| `alerting.pagerduty.integration-key`     | PagerDuty Events API v2 integration key                                                                      | `""`                                      |
+| `alerting.pagerduty.integration-url`     | PagerDuty Events API v2 URL. Useful for PagerDuty's EU region (`https://events.eu.pagerduty.com/v2/enqueue`) | `https://events.pagerduty.com/v2/enqueue` |
+| `alerting.pagerduty.default-alert`       | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)                   | N/A                                       |
+| `alerting.pagerduty.overrides`           | List of overrides that may be prioritized over the default configuration                                     | `[]`                                      |
+| `alerting.pagerduty.overrides[].group`   | Endpoint group for which the configuration will be overridden by this configuration                          | `""`                                      |
+| `alerting.pagerduty.overrides[].*`       | See `alerting.pagerduty.*` parameters                                                                        | `{}`                                      |
 
 It is highly recommended to set `endpoints[].alerts[].send-on-resolved` to `true` for alerts
 of type `pagerduty`, because unlike other alerts, the operation resulting from setting said

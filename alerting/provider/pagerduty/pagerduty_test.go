@@ -263,3 +263,118 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_ValidateIntegrationURL(t *testing.T) {
+	scenarios := []struct {
+		Name          string
+		Config        Config
+		ExpectedError error
+	}{
+		{
+			Name:   "no-integration-url",
+			Config: Config{IntegrationKey: "00000000000000000000000000000000"},
+		},
+		{
+			Name:   "eu-integration-url",
+			Config: Config{IntegrationKey: "00000000000000000000000000000000", IntegrationURL: "https://events.eu.pagerduty.com/v2/enqueue"},
+		},
+		{
+			Name:          "integration-url-without-scheme",
+			Config:        Config{IntegrationKey: "00000000000000000000000000000000", IntegrationURL: "events.eu.pagerduty.com/v2/enqueue"},
+			ExpectedError: ErrInvalidIntegrationURL,
+		},
+		{
+			Name:          "integration-url-with-unsupported-scheme",
+			Config:        Config{IntegrationKey: "00000000000000000000000000000000", IntegrationURL: "ftp://events.eu.pagerduty.com/v2/enqueue"},
+			ExpectedError: ErrInvalidIntegrationURL,
+		},
+		{
+			Name:          "integration-url-unparsable",
+			Config:        Config{IntegrationKey: "00000000000000000000000000000000", IntegrationURL: "https://[::1"},
+			ExpectedError: ErrInvalidIntegrationURL,
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			if err := scenario.Config.Validate(); err != scenario.ExpectedError {
+				t.Errorf("expected error %v, got %v", scenario.ExpectedError, err)
+			}
+		})
+	}
+}
+
+func TestConfig_MergeIntegrationURL(t *testing.T) {
+	cfg := Config{IntegrationKey: "00000000000000000000000000000001"}
+	cfg.Merge(&Config{IntegrationURL: "https://events.eu.pagerduty.com/v2/enqueue"})
+	if cfg.IntegrationURL != "https://events.eu.pagerduty.com/v2/enqueue" {
+		t.Errorf("expected integration URL to be overridden, got %s", cfg.IntegrationURL)
+	}
+	if cfg.IntegrationKey != "00000000000000000000000000000001" {
+		t.Errorf("expected integration key to be unchanged, got %s", cfg.IntegrationKey)
+	}
+	cfg.Merge(&Config{IntegrationKey: "00000000000000000000000000000002"})
+	if cfg.IntegrationURL != "https://events.eu.pagerduty.com/v2/enqueue" {
+		t.Errorf("expected integration URL to be preserved when override doesn't set it, got %s", cfg.IntegrationURL)
+	}
+}
+
+func TestConfig_getIntegrationURL(t *testing.T) {
+	if got := (&Config{}).getIntegrationURL(); got != defaultIntegrationURL {
+		t.Errorf("expected default integration URL %s, got %s", defaultIntegrationURL, got)
+	}
+	if got := (&Config{IntegrationURL: "https://events.eu.pagerduty.com/v2/enqueue"}).getIntegrationURL(); got != "https://events.eu.pagerduty.com/v2/enqueue" {
+		t.Errorf("expected configured integration URL, got %s", got)
+	}
+}
+
+func TestAlertProvider_SendWithIntegrationURL(t *testing.T) {
+	defer client.InjectHTTPClient(nil)
+	description := "description"
+	scenarios := []struct {
+		Name        string
+		Provider    AlertProvider
+		Group       string
+		ExpectedURL string
+	}{
+		{
+			Name:        "default-url",
+			Provider:    AlertProvider{DefaultConfig: Config{IntegrationKey: "00000000000000000000000000000001"}},
+			ExpectedURL: "https://events.pagerduty.com/v2/enqueue",
+		},
+		{
+			Name:        "custom-url",
+			Provider:    AlertProvider{DefaultConfig: Config{IntegrationKey: "00000000000000000000000000000001", IntegrationURL: "https://events.eu.pagerduty.com/v2/enqueue"}},
+			ExpectedURL: "https://events.eu.pagerduty.com/v2/enqueue",
+		},
+		{
+			Name: "group-override-url",
+			Provider: AlertProvider{
+				DefaultConfig: Config{IntegrationKey: "00000000000000000000000000000001"},
+				Overrides: []Override{
+					{
+						Group:  "eu",
+						Config: Config{IntegrationURL: "https://events.eu.pagerduty.com/v2/enqueue"},
+					},
+				},
+			},
+			Group:       "eu",
+			ExpectedURL: "https://events.eu.pagerduty.com/v2/enqueue",
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			var requestedURL string
+			client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(r *http.Request) *http.Response {
+				requestedURL = r.URL.String()
+				return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+			})})
+			err := scenario.Provider.Send(&endpoint.Endpoint{Name: "endpoint-name", Group: scenario.Group}, &alert.Alert{Description: &description}, &endpoint.Result{}, false)
+			if err != nil {
+				t.Fatalf("expected no error, got %s", err.Error())
+			}
+			if requestedURL != scenario.ExpectedURL {
+				t.Errorf("expected request to %s, got %s", scenario.ExpectedURL, requestedURL)
+			}
+		})
+	}
+}

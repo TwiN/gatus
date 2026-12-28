@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -16,21 +17,31 @@ import (
 )
 
 const (
-	restAPIURL = "https://events.pagerduty.com/v2/enqueue"
+	// defaultIntegrationURL is the PagerDuty Events API v2 URL used when no integration-url is configured
+	defaultIntegrationURL = "https://events.pagerduty.com/v2/enqueue"
 )
 
 var (
 	ErrIntegrationKeyNotSet   = errors.New("integration-key must have exactly 32 characters")
+	ErrInvalidIntegrationURL  = errors.New("invalid integration-url")
 	ErrDuplicateGroupOverride = errors.New("duplicate group override")
 )
 
 type Config struct {
 	IntegrationKey string `yaml:"integration-key"`
+
+	IntegrationURL string `yaml:"integration-url,omitempty"`
 }
 
 func (cfg *Config) Validate() error {
 	if len(cfg.IntegrationKey) != 32 {
 		return ErrIntegrationKeyNotSet
+	}
+	if len(cfg.IntegrationURL) > 0 {
+		parsedURL, err := url.Parse(cfg.IntegrationURL)
+		if err != nil || (parsedURL.Scheme != "http" && parsedURL.Scheme != "https") || parsedURL.Host == "" {
+			return ErrInvalidIntegrationURL
+		}
 	}
 	return nil
 }
@@ -38,6 +49,9 @@ func (cfg *Config) Validate() error {
 func (cfg *Config) Merge(override *Config) {
 	if len(override.IntegrationKey) > 0 {
 		cfg.IntegrationKey = override.IntegrationKey
+	}
+	if len(override.IntegrationURL) > 0 {
+		cfg.IntegrationURL = override.IntegrationURL
 	}
 }
 
@@ -73,6 +87,14 @@ func (provider *AlertProvider) Validate() error {
 	return provider.DefaultConfig.Validate()
 }
 
+// getIntegrationURL returns the configured integration URL, or the default PagerDuty Events API v2 URL if none is set
+func (cfg *Config) getIntegrationURL() string {
+	if len(cfg.IntegrationURL) > 0 {
+		return cfg.IntegrationURL
+	}
+	return defaultIntegrationURL
+}
+
 // Send an alert using the provider
 //
 // Relevant: https://developer.pagerduty.com/docs/events-api-v2/trigger-events/
@@ -82,7 +104,7 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 		return err
 	}
 	buffer := bytes.NewBuffer(provider.buildRequestBody(cfg, ep, alert, result, resolved))
-	request, err := http.NewRequest(http.MethodPost, restAPIURL, buffer)
+	request, err := http.NewRequest(http.MethodPost, cfg.getIntegrationURL(), buffer)
 	if err != nil {
 		return err
 	}
