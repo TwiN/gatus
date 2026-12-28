@@ -377,14 +377,16 @@ func CheckSSHBanner(address string, cfg *Config) (bool, int, error) {
 	} else {
 		port = "22"
 	}
-	dialer := net.Dialer{}
+	// A single deadline bounds both the connection and the banner read
+	deadline := time.Now().Add(cfg.Timeout)
+	dialer := net.Dialer{Deadline: deadline}
 	connStr := net.JoinHostPort(address, port)
 	conn, err := dialer.Dial("tcp", connStr)
 	if err != nil {
 		return false, 1, err
 	}
 	defer conn.Close()
-	conn.SetReadDeadline(time.Now().Add(time.Second))
+	conn.SetReadDeadline(deadline)
 	buf := make([]byte, 256)
 	_, err = io.ReadAtLeast(conn, buf, 1)
 	if err != nil {
