@@ -4,12 +4,14 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/TwiN/gatus/v5/config/tunneling/sshtunnel"
@@ -72,7 +74,8 @@ type Config struct {
 	// IAPConfig is the Google Cloud Identity-Aware-Proxy configuration used for the client. (e.g. audience)
 	IAPConfig *IAPConfig `yaml:"identity-aware-proxy,omitempty"`
 
-	// Network (ip, ip4 or ip6) for the ICMP client
+	// Network (ip, ip4 or ip6) for the client. Supported for HTTP, TCP, UDP, and ICMP endpoints.
+	// When set to ip4 or ip6, forces IPv4 or IPv6 respectively.
 	Network string `yaml:"network"`
 
 	// TLS configuration (optional)
@@ -125,6 +128,14 @@ type TLSConfig struct {
 func (c *Config) ValidateAndSetDefaults() error {
 	if c.Timeout < time.Millisecond {
 		c.Timeout = 10 * time.Second
+	}
+	switch c.Network {
+	case "", "ip":
+		c.Network = "ip"
+	case "ip4", "ip6":
+		// Valid
+	default:
+		return fmt.Errorf("invalid client.network '%s': expected 'ip', 'ip4', or 'ip6'", c.Network)
 	}
 	if c.HasCustomDNSResolver() {
 		// Validate the DNS resolver now to make sure it will not return an error later.
@@ -249,25 +260,38 @@ func (c *Config) getHTTPClient() *http.Client {
 				c.httpClient.Transport.(*http.Transport).Proxy = http.ProxyURL(proxyURL)
 			}
 		}
-		if c.HasCustomDNSResolver() {
-			dnsResolver, err := c.parseDNSResolver()
-			if err != nil {
-				// We're ignoring the error, because it should have been validated on startup ValidateAndSetDefaults.
-				// It shouldn't happen, but if it does, we'll log it... Better safe than sorry ;)
-				logr.Errorf("[client.getHTTPClient] THIS SHOULD NOT HAPPEN. Silently ignoring invalid DNS resolver due to error: %s", err.Error())
-			} else {
-				dialer := &net.Dialer{
-					Resolver: &net.Resolver{
+		dialNetwork := "tcp"
+		switch c.Network {
+		case "ip4":
+			dialNetwork = "tcp4"
+		case "ip6":
+			dialNetwork = "tcp6"
+		}
+		if dialNetwork != "tcp" || c.HasCustomDNSResolver() {
+			dialer := &net.Dialer{}
+			if c.HasCustomDNSResolver() {
+				dnsResolver, err := c.parseDNSResolver()
+				if err != nil {
+					// We're ignoring the error, because it should have been validated on startup ValidateAndSetDefaults.
+					// It shouldn't happen, but if it does, we'll log it... Better safe than sorry ;)
+					logr.Errorf("[client.getHTTPClient] THIS SHOULD NOT HAPPEN. Silently ignoring invalid DNS resolver due to error: %s", err.Error())
+				} else {
+					resolverProtocol := resolverDialProtocol(dnsResolver.Protocol, dnsResolver.Host, c.Network)
+					dialer.Resolver = &net.Resolver{
 						PreferGo: true,
 						Dial: func(ctx context.Context, network, address string) (net.Conn, error) {
 							d := net.Dialer{}
-							return d.DialContext(ctx, dnsResolver.Protocol, dnsResolver.Host+":"+dnsResolver.Port)
+							return d.DialContext(ctx, resolverProtocol, dnsResolver.Host+":"+dnsResolver.Port)
 						},
-					},
+					}
 				}
-				c.httpClient.Transport.(*http.Transport).DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-					return dialer.DialContext(ctx, network, addr)
+			}
+			c.httpClient.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, addr string) (net.Conn, error) {
+				conn, err := dialer.DialContext(ctx, dialNetwork, addr)
+				if err != nil && (strings.Contains(err.Error(), "no suitable address found") || strings.Contains(err.Error(), "network is unreachable")) {
+					return nil, fmt.Errorf("%w (client.network is configured to %s)", err, c.Network)
 				}
+				return conn, err
 			}
 		}
 		if c.HasOAuth2Config() && c.HasIAPConfig() {
@@ -367,4 +391,29 @@ func configureTLS(tlsConfig *tls.Config, c TLSConfig) *tls.Config {
 		tlsConfig.Renegotiation = val
 	}
 	return tlsConfig
+}
+
+// resolverDialProtocol selects the network protocol used to dial a custom DNS resolver.
+// When the resolver host is an IP literal of the opposite family from client.network,
+// it preserves the base protocol so the resolver connection does not fail immediately.
+func resolverDialProtocol(baseProtocol, resolverHost, network string) string {
+	if baseProtocol != "tcp" && baseProtocol != "udp" {
+		return baseProtocol
+	}
+	if ip := net.ParseIP(resolverHost); ip != nil {
+		if ip.To4() != nil && network == "ip6" {
+			return baseProtocol
+		}
+		if ip.To4() == nil && network == "ip4" {
+			return baseProtocol
+		}
+	}
+	switch network {
+	case "ip4":
+		return baseProtocol + "4"
+	case "ip6":
+		return baseProtocol + "6"
+	default:
+		return baseProtocol
+	}
 }
