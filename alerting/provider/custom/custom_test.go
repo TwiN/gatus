@@ -1,6 +1,9 @@
 package custom
 
 import (
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
@@ -462,4 +465,63 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestAlertProvider_signature(t *testing.T) {
+	t.Run("valid-config", func(t *testing.T) {
+		provider := AlertProvider{DefaultConfig: Config{URL: "https://example.com", Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: "hunter2"}}}
+		if err := provider.Validate(); err != nil {
+			t.Errorf("provider should've been valid, got %v", err)
+		}
+	})
+	t.Run("invalid-scheme", func(t *testing.T) {
+		provider := AlertProvider{DefaultConfig: Config{URL: "https://example.com", Signature: &SignatureConfig{Scheme: "slack", Secret: "hunter2"}}}
+		if err := provider.Validate(); err != ErrSignatureSchemeInvalid {
+			t.Errorf("expected ErrSignatureSchemeInvalid, got %v", err)
+		}
+	})
+	t.Run("missing-secret", func(t *testing.T) {
+		provider := AlertProvider{DefaultConfig: Config{URL: "https://example.com", Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub}}}
+		if err := provider.Validate(); err != ErrSignatureSecretNotSet {
+			t.Errorf("expected ErrSignatureSecretNotSet, got %v", err)
+		}
+	})
+	t.Run("header-set-over-rendered-body-and-not-overridable", func(t *testing.T) {
+		provider := AlertProvider{DefaultConfig: Config{
+			URL:       "https://example.com",
+			Method:    http.MethodPost,
+			Body:      `{"text":"[ENDPOINT_NAME] [ALERT_TRIGGERED_OR_RESOLVED]"}`,
+			Headers:   map[string]string{"X-Hub-Signature-256": "static-header-should-be-overwritten"},
+			Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: "hunter2"},
+		}}
+		request := provider.buildHTTPRequest(&provider.DefaultConfig, &endpoint.Endpoint{Name: "foo"}, &alert.Alert{}, &endpoint.Result{}, false)
+		body, _ := io.ReadAll(request.Body)
+		if string(body) != `{"text":"foo TRIGGERED"}` {
+			t.Errorf("expected rendered body, got %s", body)
+		}
+		// The signature must be computed over the rendered body, not the raw template
+		mac := hmac.New(sha256.New, []byte("hunter2"))
+		mac.Write([]byte(`{"text":"foo TRIGGERED"}`))
+		expected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
+		if got := request.Header.Get("X-Hub-Signature-256"); got != expected {
+			t.Errorf("expected signature %s, got %s", expected, got)
+		}
+	})
+	t.Run("override-secret-merge", func(t *testing.T) {
+		provider := AlertProvider{
+			DefaultConfig: Config{URL: "https://example.com", Signature: &SignatureConfig{Scheme: SignatureSchemeGitHub, Secret: "default-secret"}},
+			Overrides:     []Override{{Group: "group-1", Config: Config{Signature: &SignatureConfig{Secret: "group-secret"}}}},
+		}
+		cfg, err := provider.GetConfig("group-1", &alert.Alert{})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if cfg.Signature.Scheme != SignatureSchemeGitHub || cfg.Signature.Secret != "group-secret" {
+			t.Errorf("expected scheme github with secret group-secret, got %+v", cfg.Signature)
+		}
+		// The merge must not have mutated the provider's default configuration
+		if provider.DefaultConfig.Signature.Secret != "default-secret" {
+			t.Errorf("default config signature secret was mutated: %s", provider.DefaultConfig.Signature.Secret)
+		}
+	})
 }

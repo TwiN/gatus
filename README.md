@@ -2679,6 +2679,9 @@ endpoints:
 | `alerting.custom.method`            | Request method                                                                             | `GET`         |
 | `alerting.custom.body`              | Custom alerting request body.                                                              | `""`          |
 | `alerting.custom.headers`           | Custom alerting request headers                                                            | `{}`          |
+| `alerting.custom.signature`         | Signature configuration. If unset, the request is not signed                               | `{}`          |
+| `alerting.custom.signature.scheme`  | Signature scheme used to sign the request. Only `github` is currently supported            | `""`          |
+| `alerting.custom.signature.secret`  | Secret used to compute the HMAC-SHA256 of the request body                                 | Required `""` |
 | `alerting.custom.client`            | Client configuration. <br />See [Client configuration](#client-configuration).             | `{}`          |
 | `alerting.custom.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert) | N/A           |
 | `alerting.custom.overrides`         | List of overrides that may be prioritized over the default configuration                   | `[]`          |
@@ -2743,6 +2746,18 @@ alerting:
 As a result, the `[ALERT_TRIGGERED_OR_RESOLVED]` in the body of first example of this section would be replaced by
 `partial_outage` when an alert is triggered and `operational` when an alert is resolved.
 
+If the receiving endpoint expects signed requests, Gatus can sign them using an HMAC:
+```yaml
+alerting:
+  custom:
+    signature:
+      scheme: github
+      secret: "********"
+```
+The `github` scheme adds a `X-Hub-Signature-256` header containing the hex-encoded HMAC-SHA256 of the request
+body -- computed after placeholder resolution, on the exact bytes being sent -- prefixed with `sha256=`, which
+is the same scheme used by GitHub webhooks. Because the header is set after `alerting.custom.headers` is applied,
+specifying `X-Hub-Signature-256` in `alerting.custom.headers` has no effect.
 
 #### Setting a default alert
 | Parameter                                    | Description                                                                   | Default |
