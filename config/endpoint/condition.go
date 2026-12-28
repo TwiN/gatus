@@ -57,26 +57,26 @@ func (c Condition) evaluate(result *Result, dontResolveFailedConditions bool, re
 			conditionToDisplay = prettify(parameters, resolvedParameters, "!=")
 		}
 	} else if strings.Contains(condition, " <= ") {
-		parameters, resolvedParameters := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " <= "), result, context)
-		success = resolvedParameters[0] <= resolvedParameters[1]
+		parameters, resolvedParameters, comparable := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " <= "), result, context)
+		success = comparable && resolvedParameters[0] <= resolvedParameters[1]
 		if shouldResolveCondition(success) {
 			conditionToDisplay = prettifyNumericalParameters(parameters, resolvedParameters, "<=")
 		}
 	} else if strings.Contains(condition, " >= ") {
-		parameters, resolvedParameters := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " >= "), result, context)
-		success = resolvedParameters[0] >= resolvedParameters[1]
+		parameters, resolvedParameters, comparable := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " >= "), result, context)
+		success = comparable && resolvedParameters[0] >= resolvedParameters[1]
 		if shouldResolveCondition(success) {
 			conditionToDisplay = prettifyNumericalParameters(parameters, resolvedParameters, ">=")
 		}
 	} else if strings.Contains(condition, " > ") {
-		parameters, resolvedParameters := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " > "), result, context)
-		success = resolvedParameters[0] > resolvedParameters[1]
+		parameters, resolvedParameters, comparable := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " > "), result, context)
+		success = comparable && resolvedParameters[0] > resolvedParameters[1]
 		if shouldResolveCondition(success) {
 			conditionToDisplay = prettifyNumericalParameters(parameters, resolvedParameters, ">")
 		}
 	} else if strings.Contains(condition, " < ") {
-		parameters, resolvedParameters := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " < "), result, context)
-		success = resolvedParameters[0] < resolvedParameters[1]
+		parameters, resolvedParameters, comparable := sanitizeAndResolveNumericalWithContext(strings.Split(condition, " < "), result, context)
+		success = comparable && resolvedParameters[0] < resolvedParameters[1]
 		if shouldResolveCondition(success) {
 			conditionToDisplay = prettifyNumericalParameters(parameters, resolvedParameters, "<")
 		}
@@ -191,9 +191,15 @@ func sanitizeAndResolveWithContext(elements []string, result *Result, context *g
 	return parameters, resolvedParameters
 }
 
-func sanitizeAndResolveNumericalWithContext(list []string, result *Result, context *gontext.Gontext) (parameters []string, resolvedNumericalParameters []int64) {
+func sanitizeAndResolveNumericalWithContext(list []string, result *Result, context *gontext.Gontext) (parameters []string, resolvedNumericalParameters []int64, comparable bool) {
 	parameters, resolvedParameters := sanitizeAndResolveWithContext(list, result, context)
-	for _, element := range resolvedParameters {
+	comparable = true
+	for i, element := range resolvedParameters {
+		// A status of 0 without a connection means that no response was received. With a
+		// connection, 0 is a real value, e.g. the exit status of an SSH command.
+		if strings.EqualFold(parameters[i], StatusPlaceholder) && element == "0" && !result.Connected {
+			comparable = false
+		}
 		if duration, err := time.ParseDuration(element); duration != 0 && err == nil {
 			// If the string is a duration, convert it to milliseconds
 			resolvedNumericalParameters = append(resolvedNumericalParameters, duration.Milliseconds())
@@ -204,14 +210,17 @@ func sanitizeAndResolveNumericalWithContext(list []string, result *Result, conte
 				// just returning 0.
 				resolvedNumericalParameters = append(resolvedNumericalParameters, int64(f))
 			} else {
-				// Default to 0 if the string couldn't be converted to an integer or a float
+				// Default to 0 if the string couldn't be converted to an integer or a float, which
+				// is only used for display: the comparison itself fails
+				_, durationErr := time.ParseDuration(element)
+				comparable = comparable && durationErr == nil
 				resolvedNumericalParameters = append(resolvedNumericalParameters, 0)
 			}
 		} else {
 			resolvedNumericalParameters = append(resolvedNumericalParameters, number)
 		}
 	}
-	return parameters, resolvedNumericalParameters
+	return parameters, resolvedNumericalParameters, comparable
 }
 
 func prettifyNumericalParameters(parameters []string, resolvedParameters []int64, operator string) string {
