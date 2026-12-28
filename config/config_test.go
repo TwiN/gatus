@@ -1,11 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +63,7 @@ import (
 	"github.com/TwiN/gatus/v5/config/tunneling/sshtunnel"
 	"github.com/TwiN/gatus/v5/config/web"
 	"github.com/TwiN/gatus/v5/storage"
+	"github.com/TwiN/logr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -2849,4 +2852,226 @@ func TestResolveTunnelForClientConfig(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestFindUnconfiguredEndpointAlerts(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name              string
+		validProviders    []alert.Type
+		endpoints         []*endpoint.Endpoint
+		externalEndpoints []*endpoint.ExternalEndpoint
+		suites            []*suite.Suite
+		want              []string
+	}{
+		{
+			name:           "valid-provider-returns-no-warnings",
+			validProviders: []alert.Type{alert.TypeEmail},
+			endpoints: []*endpoint.Endpoint{
+				{Name: "ok", Alerts: []*alert.Alert{{Type: alert.TypeEmail}}},
+			},
+			want: nil,
+		},
+		{
+			name:           "unknown-type-on-endpoint",
+			validProviders: []alert.Type{alert.TypeEmail},
+			endpoints: []*endpoint.Endpoint{
+				{Name: "demo", Alerts: []*alert.Alert{{Type: alert.Type("smtp")}}},
+			},
+			want: []string{
+				"endpoint with key=_demo references unknown or unconfigured alert type=smtp",
+			},
+		},
+		{
+			name:           "unconfigured-type-on-external-endpoint",
+			validProviders: []alert.Type{alert.TypeEmail},
+			externalEndpoints: []*endpoint.ExternalEndpoint{
+				{Name: "ext-demo", Group: "core", Alerts: []*alert.Alert{{Type: alert.TypeSlack}}},
+			},
+			want: []string{
+				"external endpoint with key=core_ext-demo references unknown or unconfigured alert type=slack",
+			},
+		},
+		{
+			name:           "empty-alert-type",
+			validProviders: []alert.Type{alert.TypeEmail},
+			endpoints: []*endpoint.Endpoint{
+				{Name: "empty-type", Alerts: []*alert.Alert{{Type: ""}}},
+			},
+			want: []string{
+				"endpoint with key=_empty-type references unknown or unconfigured alert type=",
+			},
+		},
+		{
+			name:           "no-valid-providers-reports-all-resource-types",
+			validProviders: nil,
+			endpoints: []*endpoint.Endpoint{
+				{Name: "demo", Alerts: []*alert.Alert{{Type: alert.TypeEmail}}},
+			},
+			externalEndpoints: []*endpoint.ExternalEndpoint{
+				{Name: "ext-demo", Alerts: []*alert.Alert{{Type: alert.TypeSlack}}},
+			},
+			suites: []*suite.Suite{
+				{
+					Name:  "flow",
+					Group: "api",
+					Endpoints: []*endpoint.Endpoint{
+						{Name: "step1", Alerts: []*alert.Alert{{Type: alert.Type("smtp")}}},
+					},
+				},
+			},
+			want: []string{
+				"endpoint with key=_demo references unknown or unconfigured alert type=email",
+				"external endpoint with key=_ext-demo references unknown or unconfigured alert type=slack",
+				"endpoint with name=step1 in suite with key=api_flow references unknown or unconfigured alert type=smtp",
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			got := findUnconfiguredEndpointAlerts(tt.validProviders, tt.endpoints, tt.externalEndpoints, tt.suites)
+			if !slices.Equal(got, tt.want) {
+				t.Errorf("findUnconfiguredEndpointAlerts() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseAndValidateConfigBytes_WarnsOnUnconfiguredAlertTypes(t *testing.T) {
+	prevThreshold := logr.GetThreshold()
+	var buf bytes.Buffer
+	logr.SetOutput(&buf)
+	logr.SetThreshold(logr.LevelWarn)
+	defer func() {
+		logr.SetOutput(os.Stderr)
+		logr.SetThreshold(prevThreshold)
+	}()
+
+	t.Run("configured-alerting-with-mixed-valid-invalid-and-unknown-types", func(t *testing.T) {
+		buf.Reset()
+		cfg, err := parseAndValidateConfigBytes([]byte(`
+alerting:
+  email:
+    from: a@example.org
+    host: 127.0.0.1
+    port: 2525
+    to: b@example.org
+    default-alert:
+      failure-threshold: 1
+  custom:
+    url: https://example.com/alert
+  slack: {}
+
+endpoints:
+  - name: ok-default
+    url: https://example.com/ok-default
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: email
+  - name: ok-no-default
+    url: https://example.com/ok-no-default
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: custom
+  - name: demo
+    url: tcp://127.0.0.1:1
+    interval: 2s
+    conditions:
+      - "[CONNECTED] == true"
+    alerts:
+      - type: smtp
+        failure-threshold: 1
+
+external-endpoints:
+  - name: ext-demo
+    group: core
+    token: secret
+    alerts:
+      - type: slack
+
+suites:
+  - name: flow
+    group: api
+    endpoints:
+      - name: step1
+        url: https://example.com/step1
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: typo-provider
+`))
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if cfg == nil {
+			t.Fatal("expected parsed config, got nil")
+		}
+		output := buf.String()
+		wantContains := []string{
+			"[config.ValidateAlertingConfig] Ignoring provider=slack",
+			"[config.ValidateAlertingConfig] endpoint with key=_demo references unknown or unconfigured alert type=smtp",
+			"[config.ValidateAlertingConfig] external endpoint with key=core_ext-demo references unknown or unconfigured alert type=slack",
+			"[config.ValidateAlertingConfig] endpoint with name=step1 in suite with key=api_flow references unknown or unconfigured alert type=typo-provider",
+		}
+		for _, substr := range wantContains {
+			if !strings.Contains(output, substr) {
+				t.Errorf("expected log output to contain %q, got:\n%s", substr, output)
+			}
+		}
+		for _, forbidden := range []string{"key=_ok-default", "key=_ok-no-default"} {
+			if strings.Contains(output, forbidden) {
+				t.Errorf("did not expect warning for valid provider (%s), got:\n%s", forbidden, output)
+			}
+		}
+	})
+
+	t.Run("missing-alerting-section-warns-for-all-resource-types", func(t *testing.T) {
+		buf.Reset()
+		cfg, err := parseAndValidateConfigBytes([]byte(`
+endpoints:
+  - name: demo
+    url: https://example.com
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: email
+
+external-endpoints:
+  - name: ext-demo
+    token: secret
+    alerts:
+      - type: slack
+
+suites:
+  - name: flow
+    endpoints:
+      - name: step1
+        url: https://example.com/step1
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: smtp
+`))
+		if err != nil {
+			t.Fatalf("expected no error, got %v", err)
+		}
+		if cfg == nil {
+			t.Fatal("expected parsed config, got nil")
+		}
+		output := buf.String()
+		wantContains := []string{
+			"[config.ValidateAlertingConfig] endpoint with key=_demo references unknown or unconfigured alert type=email",
+			"[config.ValidateAlertingConfig] external endpoint with key=_ext-demo references unknown or unconfigured alert type=slack",
+			"[config.ValidateAlertingConfig] endpoint with name=step1 in suite with key=_flow references unknown or unconfigured alert type=smtp",
+		}
+		for _, substr := range wantContains {
+			if !strings.Contains(output, substr) {
+				t.Errorf("expected log output to contain %q, got:\n%s", substr, output)
+			}
+		}
+	})
 }
