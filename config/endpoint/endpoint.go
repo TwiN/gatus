@@ -140,9 +140,6 @@ type Endpoint struct {
 	// NumberOfSuccessesInARow is the number of successful evaluations in a row
 	NumberOfSuccessesInARow int `yaml:"-"`
 
-	// LastReminderSent is the time at which the last reminder was sent for this endpoint.
-	LastReminderSent time.Time `yaml:"-"`
-
 	///////////////////////
 	// SUITE-ONLY FIELDS //
 	///////////////////////

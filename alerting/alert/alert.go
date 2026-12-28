@@ -70,6 +70,10 @@ type Alert struct {
 	// some reason, the alert provider always returns errors when trying to send the resolved notification
 	// (SendOnResolved).
 	Triggered bool `yaml:"-"`
+
+	// LastReminderSent is the time at which the initial alert or the last reminder was sent for this alert.
+	// It is kept per alert, because each alert has its own MinimumReminderInterval.
+	LastReminderSent time.Time `yaml:"-"`
 }
 
 // ValidateAndSetDefaults validates the alert's configuration and sets the default value of fields that have one
