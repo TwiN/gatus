@@ -5,10 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -146,58 +149,189 @@ type Body struct {
 
 // buildRequestBody builds the request body for the provider
 func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoint, alert *alert.Alert, result *endpoint.Result, resolved bool) []byte {
-	var message string
-	if resolved {
-		message = fmt.Sprintf("An alert for *%s* has been resolved:\n—\n    _healthcheck passing successfully %d time(s) in a row_\n—  ", ep.DisplayName(), alert.SuccessThreshold)
-	} else {
-		message = fmt.Sprintf("An alert for *%s* has been triggered:\n—\n    _healthcheck failed %d time(s) in a row_\n—  ", ep.DisplayName(), alert.FailureThreshold)
-	}
-	var formattedConditionResults string
-	if len(result.ConditionResults) > 0 {
-		formattedConditionResults = "\n*Condition results*\n"
-		for _, conditionResult := range result.ConditionResults {
-			var prefix string
-			if conditionResult.Success {
-				prefix = "✅"
-			} else {
-				prefix = "❌"
-			}
-			formattedConditionResults += fmt.Sprintf("%s - `%s`\n", prefix, conditionResult.Condition)
-		}
-	}
-	if !resolved && len(result.Errors) > 0 {
-		if len(formattedConditionResults) == 0 {
-			formattedConditionResults = "\n"
-		}
-		formattedConditionResults += "*Errors*\n```\n" + formatErrors(result.Errors) + "\n```\n"
-	}
-	var text string
-	if len(alert.GetDescription()) > 0 {
-		text = fmt.Sprintf("⛑ *Gatus* \n%s \n*Description* \n%s  \n%s", message, alert.GetDescription(), formattedConditionResults)
-	} else {
-		text = fmt.Sprintf("⛑ *Gatus* \n%s%s", message, formattedConditionResults)
-	}
 	bodyAsJSON, _ := json.Marshal(Body{
 		ChatID:    cfg.ID,
-		Text:      text,
-		ParseMode: "MARKDOWN",
+		Text:      formatMessage(ep, alert, result, resolved),
+		ParseMode: "HTML",
 		TopicID:   cfg.TopicID,
 	})
 	return bodyAsJSON
 }
 
+func formatMessage(ep *endpoint.Endpoint, alert *alert.Alert, result *endpoint.Result, resolved bool) string {
+	var text strings.Builder
+	name := html.EscapeString(ep.DisplayName())
+	text.WriteString("⛑ <b>Gatus</b> \n")
+	if resolved {
+		fmt.Fprintf(&text, "An alert for <b>%s</b> has been resolved:\n—\n    <i>healthcheck passing successfully %d time(s) in a row</i>\n—  ", name, alert.SuccessThreshold)
+	} else {
+		fmt.Fprintf(&text, "An alert for <b>%s</b> has been triggered:\n—\n    <i>healthcheck failed %d time(s) in a row</i>\n—  ", name, alert.FailureThreshold)
+	}
+	if description := alert.GetDescription(); description != "" {
+		fmt.Fprintf(&text, " \n<b>Description</b> \n%s  \n", formatDescription(description))
+	}
+	if len(result.ConditionResults) > 0 {
+		text.WriteString("\n<b>Condition results</b>\n")
+		for _, condition := range result.ConditionResults {
+			prefix := "❌"
+			if condition.Success {
+				prefix = "✅"
+			}
+			fmt.Fprintf(&text, "%s - <code>%s</code>\n", prefix, html.EscapeString(condition.Condition))
+		}
+	}
+	if !resolved && len(result.Errors) > 0 {
+		if len(result.ConditionResults) == 0 {
+			text.WriteByte('\n')
+		}
+		fmt.Fprintf(&text, "<b>Errors</b>\n<pre>%s\n</pre>\n", formatErrors(result.Errors))
+	}
+	return text.String()
+}
+
+const markdownMarkers = "*_`["
+
+// formatDescription translates the non-nesting Markdown supported by Telegram.
+// https://core.telegram.org/bots/api#markdown-style
+func formatDescription(description string) string {
+	var out strings.Builder
+	text := html.EscapeString(description)
+	for {
+		i := markerIndex(text, markdownMarkers+"\\")
+		if i < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		out.WriteString(text[:i])
+		entity, rest := formatEntity(text[i:])
+		out.WriteString(entity)
+		text = rest
+	}
+}
+
+func formatEntity(text string) (string, string) {
+	switch text[0] {
+	case '\\':
+		if len(text) > 1 && strings.IndexByte(markdownMarkers, text[1]) >= 0 {
+			return text[1:2], text[2:]
+		}
+		return text[:1], text[1:]
+	case '*', '_':
+		body := text[1:]
+		end := markerIndex(body, text[:1])
+		if end < 0 {
+			return text[:1], body
+		}
+		content, rest := body[:end], body[end+1:]
+		if text[0] == '*' {
+			return "<b>" + content + "</b>", rest
+		}
+		return "<i>" + content + "</i>", rest
+	default:
+		return formatLinkOrCode(text)
+	}
+}
+
+// Search for any opening marker or a single closing emphasis marker.
+func markerIndex(text, markers string) int {
+	closing := markers == "*" || markers == "_"
+	alnum := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	for start := 0; ; {
+		i := strings.IndexAny(text[start:], markers)
+		if i < 0 || (closing && splitsLinkOrCode(text[start:], i)) {
+			return -1
+		}
+		i += start
+		if text[i] != '_' {
+			return i
+		}
+		// Keep underscores in identifiers like disk_usage literal.
+		left, _ := utf8.DecodeLastRuneInString(text[:i])
+		right, _ := utf8.DecodeRuneInString(text[i+1:])
+		if !alnum(left) || !alnum(right) {
+			return i
+		}
+		start = i + 1
+	}
+}
+
+// A delimiter inside a link or code span cannot close emphasis.
+func splitsLinkOrCode(text string, end int) bool {
+	pos := 0
+	for pos < end {
+		i := strings.IndexAny(text[pos:end], "[`")
+		if i < 0 {
+			return false
+		}
+		_, rest := formatLinkOrCode(text[pos+i:])
+		pos = len(text) - len(rest)
+	}
+	return pos > end
+}
+
+func formatLinkOrCode(text string) (string, string) {
+	if text[0] == '[' {
+		text = text[1:]
+		end := strings.IndexAny(text, "[]")
+		if end < 0 || text[end] != ']' {
+			return "[", text
+		}
+		label, rest := text[:end], text[end+1:]
+		if label == "" {
+			return "", rest
+		}
+		href, ok := label, true // Telegram treats [url] as [url](url).
+		if strings.HasPrefix(rest, "(") {
+			href, rest, ok = strings.Cut(rest[1:], ")")
+		}
+		if !ok {
+			return "[", text
+		}
+		return `<a href="` + href + `">` + label + "</a>", rest
+	}
+	marker := "`"
+	if strings.HasPrefix(text, "```") {
+		marker = "```"
+	}
+	code, rest, ok := strings.Cut(text[len(marker):], marker)
+	if !ok {
+		return marker, text[len(marker):]
+	}
+	if marker == "```" {
+		return formatPre(code), rest
+	}
+	return "<code>" + code + "</code>", rest
+}
+
+func formatPre(code string) string {
+	var lang string
+	if i := strings.IndexAny(code, " \t\r\n`"); i >= 0 && code[i] != '`' {
+		lang, code = code[:i], code[i:]
+	}
+	// Skip exactly one opening line break, preserving intentional blank lines.
+	switch {
+	case strings.HasPrefix(code, "\r\n"), strings.HasPrefix(code, "\n\r"):
+		code = code[2:]
+	case strings.HasPrefix(code, "\r"), strings.HasPrefix(code, "\n"):
+		code = code[1:]
+	}
+	if lang != "" {
+		return `<pre><code class="language-` + lang + `">` + code + "</code></pre>"
+	}
+	return "<pre>" + code + "</pre>"
+}
+
 // formatErrors joins the errors into text that is safe to put in a pre block.
 //
-// The provider always sends parse_mode MARKDOWN (Telegram's legacy Markdown). Inside a pre block,
-// characters such as _, * and [ are literal and only a backtick can end the block. Legacy Markdown has
-// no way to escape a backtick there, so every backtick is replaced with a single quote.
+// The errors are truncated before they are escaped, so that an HTML entity is never cut in half. Escaping
+// doesn't count towards Telegram's limit, which applies to the message after its entities are parsed.
 func formatErrors(errs []string) string {
-	formattedErrors := strings.ReplaceAll(strings.Join(errs, "\n"), "`", "'")
+	formattedErrors := strings.Join(errs, "\n")
 	if len(formattedErrors) > maxErrorsLength {
 		// The cut may split a multi-byte character, ToValidUTF8 drops the incomplete rest
 		formattedErrors = strings.ToValidUTF8(formattedErrors[:maxErrorsLength], "") + "…"
 	}
-	return formattedErrors
+	return html.EscapeString(formattedErrors)
 }
 
 // GetDefaultAlert returns the provider's default alert configuration
