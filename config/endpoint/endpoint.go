@@ -344,10 +344,8 @@ func (e *Endpoint) EvaluateHealthWithContext(context *gontext.Gontext) *Result {
 	}
 	result.Timestamp = time.Now()
 	// Clean up parameters that we don't need to keep in the results
-	if processedEndpoint.UIConfig.HideURL {
-		for errIdx, errorString := range result.Errors {
-			result.Errors[errIdx] = strings.ReplaceAll(errorString, processedEndpoint.URL, "<redacted>")
-		}
+	for errIdx, errorString := range result.Errors {
+		result.Errors[errIdx] = redactURL(errorString, processedEndpoint.URL, processedEndpoint.UIConfig.HideURL)
 	}
 	if processedEndpoint.UIConfig.HideHostname {
 		for errIdx, errorString := range result.Errors {
@@ -368,6 +366,30 @@ func (e *Endpoint) EvaluateHealthWithContext(context *gontext.Gontext) *Result {
 		result.ConditionResults = nil
 	}
 	return result
+}
+
+// redactURL removes the credentials of rawURL from an error message, or all of rawURL if hideURL is true.
+func redactURL(message, rawURL string, hideURL bool) string {
+	if hideURL {
+		message = strings.ReplaceAll(message, rawURL, "<redacted>")
+	}
+	parsedURL, err := url.Parse(rawURL)
+	if err != nil || parsedURL.User == nil {
+		return message
+	}
+	credentials := parsedURL.User.String() + "@"
+	// net/http replaces the password by *** in its errors, so the message may not contain the URL as configured
+	masked := parsedURL.User.Username() + ":***@"
+	if hideURL {
+		message = strings.ReplaceAll(message, strings.Replace(parsedURL.String(), credentials, masked, 1), "<redacted>")
+	}
+	// Other clients use the credentials exactly as configured, which may not be how url.URL encodes them
+	_, authority, _ := strings.Cut(rawURL, "://")
+	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
+		authority = authority[:end]
+	}
+	configured := authority[:strings.LastIndex(authority, "@")+1]
+	return strings.NewReplacer(configured, "<redacted>@", credentials, "<redacted>@", masked, "<redacted>@").Replace(message)
 }
 
 // preprocessWithContext creates a copy of the endpoint with context placeholders replaced
