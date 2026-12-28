@@ -330,8 +330,9 @@ func (e *Endpoint) EvaluateHealthWithContext(context *gontext.Gontext) *Result {
 		}
 	}
 	// Call the endpoint (if there's no errors)
+	var certificateNotAfter *time.Time
 	if len(result.Errors) == 0 {
-		processedEndpoint.call(result)
+		certificateNotAfter = processedEndpoint.call(result)
 	} else {
 		result.Success = false
 	}
@@ -343,6 +344,12 @@ func (e *Endpoint) EvaluateHealthWithContext(context *gontext.Gontext) *Result {
 		}
 	}
 	result.Timestamp = time.Now()
+	if certificateNotAfter != nil {
+		result.CertificateExpiration = certificateNotAfter.Sub(result.Timestamp)
+		if result.CertificateExpiration == 0 {
+			result.CertificateExpiration = -time.Nanosecond // Zero means no certificate was observed.
+		}
+	}
 	// Clean up parameters that we don't need to keep in the results
 	if processedEndpoint.UIConfig.HideURL {
 		for errIdx, errorString := range result.Errors {
@@ -446,7 +453,7 @@ func (e *Endpoint) getIP(result *Result) {
 	}
 }
 
-func (e *Endpoint) call(result *Result) {
+func (e *Endpoint) call(result *Result) (certificateNotAfter *time.Time) {
 	var request *http.Request
 	var response *http.Response
 	var err error
@@ -474,7 +481,8 @@ func (e *Endpoint) call(result *Result) {
 			return
 		}
 		result.Duration = time.Since(startTime)
-		result.CertificateExpiration = time.Until(certificate.NotAfter)
+		certificateNotAfter = &certificate.NotAfter
+		result.CertificateExpiration = time.Until(*certificateNotAfter)
 	} else if endpointType == TypeTCP {
 		result.Connected, result.Body = client.CanCreateNetworkConnection("tcp", strings.TrimPrefix(e.URL, "tcp://"), e.getParsedBody(), e.ClientConfig)
 		result.Duration = time.Since(startTime)
@@ -551,8 +559,8 @@ func (e *Endpoint) call(result *Result) {
 		}
 		defer response.Body.Close()
 		if response.TLS != nil && len(response.TLS.PeerCertificates) > 0 {
-			certificate = response.TLS.PeerCertificates[0]
-			result.CertificateExpiration = time.Until(certificate.NotAfter)
+			certificateNotAfter = &response.TLS.PeerCertificates[0].NotAfter
+			result.CertificateExpiration = time.Until(*certificateNotAfter)
 		}
 		result.HTTPStatus = response.StatusCode
 		result.Connected = response.StatusCode > 0
@@ -564,6 +572,7 @@ func (e *Endpoint) call(result *Result) {
 			}
 		}
 	}
+	return certificateNotAfter
 }
 
 func (e *Endpoint) buildHTTPRequest() *http.Request {
