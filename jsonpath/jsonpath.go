@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 // Eval is a half-baked json path implementation that needs some love
@@ -16,7 +17,7 @@ import (
 func Eval(path string, b []byte) (string, int, error) {
 	if len(path) == 0 && !(len(b) != 0 && b[0] == '[' && b[len(b)-1] == ']') {
 		// if there's no path AND the value is not a JSON array, then there's nothing to walk
-		return string(b), len(b), nil
+		return string(b), utf8.RuneCount(b), nil
 	}
 	var object interface{}
 	if err := json.Unmarshal(b, &object); err != nil {
@@ -65,14 +66,14 @@ func walk(path string, object interface{}) (string, int, error) {
 			// So we'll treat it as a string by re-marshaling it to JSON since it's a map.
 			// Note that the output JSON will be minified.
 			b, err := json.Marshal(value)
-			return string(b), len(b), err
+			return string(b), utf8.RuneCount(b), err
 		}
 		return walk(newPath, value)
 	case string:
 		if len(keys) > 1 {
 			return "", 0, fmt.Errorf("couldn't walk through '%s', because '%s' was a string instead of an object", keys[1], currentKey)
 		}
-		return value, len(value), nil
+		return value, utf8.RuneCountInString(value), nil
 	case []interface{}:
 		return fmt.Sprintf("%v", value), len(value), nil
 	case float64:
