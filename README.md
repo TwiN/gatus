@@ -2878,6 +2878,8 @@ endpoints:
         duration: 1h
         timezone: "Europe/Berlin"
 ```
+Note that endpoint-level `maintenance-windows` **add to** the global `maintenance` setting; they do not replace it.
+Alerting for that endpoint is suppressed when the global maintenance window is active, when any endpoint-specific window is active, or when both apply.
 
 
 ### Security
