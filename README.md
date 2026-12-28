@@ -306,6 +306,7 @@ You can then configure alerts to be triggered when an endpoint is unhealthy once
 | `endpoints[].ui.dont-resolve-failed-conditions` | Whether to resolve failed conditions for the UI.                                                                                            | `false`                    |
 | `endpoints[].ui.resolve-successful-conditions`  | Whether to resolve successful conditions for the UI (helpful to expose body assertions even when checks pass).                              | `false`                    |
 | `endpoints[].ui.badge.response-time`            | List of response time thresholds. Each time a threshold is reached, the badge has a different color.                                        | `[50, 200, 300, 500, 750]` |
+| `endpoints[].ui.badge.label`                    | Label of the Shields.io health badge.                                                                                                       | `gatus`                    |
 | `endpoints[].extra-labels`                      | Extra labels to add to the metrics. Useful for grouping endpoints together.                                                                 | `{}`                       |
 | `endpoints[].always-run`                        | (SUITES ONLY) Whether to execute this endpoint even if previous endpoints in the suite failed.                                              | `false`                    |
 | `endpoints[].store`                             | (SUITES ONLY) Map of values to extract from the response and store in the suite context (stored even on failure).                           | `{}`                       |
@@ -3707,6 +3708,19 @@ For instance, if you want the current status of the endpoint `frontend` in the g
 the URL would look like this:
 ```
 https://example.com/api/v1/endpoints/core_frontend/health/badge.shields
+```
+
+The `label` field of the response defaults to `gatus`. You can change it per endpoint with `ui.badge.label`:
+```yaml
+endpoints:
+  - name: frontend
+    group: core
+    url: "https://example.org/"
+    conditions:
+      - "[STATUS] == 200"
+    ui:
+      badge:
+        label: frontend
 ```
 
 See more information about the Shields.io badge endpoint [here](https://shields.io/badges/endpoint-badge).

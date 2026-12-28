@@ -2,6 +2,7 @@ package ui
 
 import (
 	"errors"
+	"slices"
 	"testing"
 )
 
@@ -41,6 +42,16 @@ func TestValidateAndSetDefaults(t *testing.T) {
 			config:  &Config{},
 			wantErr: nil,
 		},
+		{
+			name:    "with-only-badge-label",
+			config:  &Config{Badge: &Badge{Label: "frontend"}},
+			wantErr: nil,
+		},
+		{
+			name:    "with-empty-response-time",
+			config:  &Config{Badge: &Badge{ResponseTime: &ResponseTime{}}},
+			wantErr: ErrInvalidBadgeResponseTimeConfig,
+		},
 	}
 
 	for _, tt := range tests {
@@ -49,5 +60,19 @@ func TestValidateAndSetDefaults(t *testing.T) {
 				t.Errorf("Expected error %v, got %v", tt.wantErr, err)
 			}
 		})
+	}
+}
+
+func TestValidateAndSetDefaults_BadgeWithOnlyLabel(t *testing.T) {
+	t.Parallel()
+	config := &Config{Badge: &Badge{Label: "frontend"}}
+	if err := config.ValidateAndSetDefaults(); err != nil {
+		t.Fatalf("expected no error, got %v", err)
+	}
+	if config.Badge.Label != "frontend" {
+		t.Errorf("expected label to be preserved, got %q", config.Badge.Label)
+	}
+	if want := GetDefaultConfig().Badge.ResponseTime.Thresholds; !slices.Equal(config.Badge.ResponseTime.Thresholds, want) {
+		t.Errorf("expected thresholds %v, got %v", want, config.Badge.ResponseTime.Thresholds)
 	}
 }
