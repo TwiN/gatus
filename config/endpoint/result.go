@@ -15,6 +15,9 @@ type Result struct {
 	// Possible values: NOERROR, FORMERR, SERVFAIL, NXDOMAIN, NOTIMP, REFUSED
 	DNSRCode string `json:"-"`
 
+	// DNSAnswers are the answer records returned by a DNS query
+	DNSAnswers []string `json:"-"`
+
 	// Hostname extracted from Endpoint.URL
 	Hostname string `json:"hostname,omitempty"`
 

@@ -504,6 +504,7 @@ Here are some examples of conditions you can use:
 | `[CERTIFICATE_EXPIRATION]` | Resolves into the duration before certificate expiration (valid units are "s", "m", "h".) | `24h`, `48h`, 0 (if not protocol with certs) |
 | `[DOMAIN_EXPIRATION]`      | Resolves into the duration before the domain expires (valid units are "s", "m", "h".)     | `24h`, `48h`, `1234h56m78s`                  |
 | `[DNS_RCODE]`              | Resolves into the DNS status of the response                                              | `NOERROR`                                    |
+| `[DNS_ANSWER]`             | Resolves into the DNS answer records (newline-joined). `len([DNS_ANSWER])` returns the number of answers, `has([DNS_ANSWER])` whether any answer was returned. | `93.184.215.14`                              |
 
 
 #### Functions
@@ -3308,12 +3309,16 @@ endpoints:
     conditions:
       - "[BODY] == 93.184.215.14"
       - "[DNS_RCODE] == NOERROR"
+      - "len([DNS_ANSWER]) > 0"
 ```
 
-There are two placeholders that can be used in the conditions for endpoints of type DNS:
+There are three placeholders that can be used in the conditions for endpoints of type DNS:
 - The placeholder `[BODY]` resolves to the output of the query. For instance, a query of type `A` would return an IPv4.
 - The placeholder `[DNS_RCODE]` resolves to the name associated to the response code returned by the query, such as
 `NOERROR`, `FORMERR`, `SERVFAIL`, `NXDOMAIN`, etc.
+- The placeholder `[DNS_ANSWER]` resolves to the answer records returned by the query, joined with a newline.
+`len([DNS_ANSWER])` returns the number of answers (useful to catch `NOERROR` responses with zero answers),
+and `has([DNS_ANSWER])` returns whether at least one answer was returned.
 
 
 ### Monitoring an endpoint using SSH
