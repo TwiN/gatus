@@ -79,6 +79,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring New Relic alerts](#configuring-new-relic-alerts)
     - [Configuring Ntfy alerts](#configuring-ntfy-alerts)
     - [Configuring Opsgenie alerts](#configuring-opsgenie-alerts)
+    - [Configuring Opush alerts](#configuring-opush-alerts)
     - [Configuring PagerDuty alerts](#configuring-pagerduty-alerts)
     - [Configuring Plivo alerts](#configuring-plivo-alerts)
     - [Configuring Pushover alerts](#configuring-pushover-alerts)
@@ -873,6 +874,7 @@ endpoints:
 | `alerting.newrelic`        | Configuration for alerts of type `newrelic`. <br />See [Configuring New Relic alerts](#configuring-new-relic-alerts).                   | `{}`    |
 | `alerting.ntfy`            | Configuration for alerts of type `ntfy`. <br />See [Configuring Ntfy alerts](#configuring-ntfy-alerts).                                 | `{}`    |
 | `alerting.opsgenie`        | Configuration for alerts of type `opsgenie`. <br />See [Configuring Opsgenie alerts](#configuring-opsgenie-alerts).                     | `{}`    |
+| `alerting.opush`           | Configuration for alerts of type `opush`. <br />See [Configuring Opush alerts](#configuring-opush-alerts).                              | `{}`    |
 | `alerting.pagerduty`       | Configuration for alerts of type `pagerduty`. <br />See [Configuring PagerDuty alerts](#configuring-pagerduty-alerts).                  | `{}`    |
 | `alerting.plivo`           | Configuration for alerts of type `plivo`. <br />See [Configuring Plivo alerts](#configuring-plivo-alerts).                              | `{}`    |
 | `alerting.pushover`        | Configuration for alerts of type `pushover`. <br />See [Configuring Pushover alerts](#configuring-pushover-alerts).                     | `{}`    |
@@ -1921,6 +1923,54 @@ alerting:
   opsgenie:
     api-key: "00000000-0000-0000-0000-000000000000"
 ```
+
+
+#### Configuring Opush alerts
+| Parameter                           | Description                                                                                     | Default               |
+|:------------------------------------|:------------------------------------------------------------------------------------------------|:----------------------|
+| `alerting.opush`                    | Configuration for alerts of type `opush`                                                        | `{}`                  |
+| `alerting.opush.push-url`           | Push URL of a device (`https://opu.sh/<push-key>`) or a team channel (`https://opu.sh/c/<key>`) | Required `""`         |
+| `alerting.opush.title`              | Title of the notification                                                                       | `"Gatus: <endpoint>"` |
+| `alerting.opush.level`              | Level of triggered alerts: `active`, `timeSensitive`, `passive` or `critical`                   | `timeSensitive`       |
+| `alerting.opush.resolved-level`     | Level of resolved alerts: `active`, `timeSensitive`, `passive` or `critical`                    | `active`              |
+| `alerting.opush.notification-group` | Groups notifications with the same name together on the device                                  | `""`                  |
+| `alerting.opush.sound`              | Sound played when the notification arrives                                                      | `""`                  |
+| `alerting.opush.url`                | URL opened when the notification is tapped                                                      | `""`                  |
+| `alerting.opush.default-alert`      | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)      | N/A                   |
+| `alerting.opush.overrides`          | List of overrides that may be prioritized over the default configuration                        | `[]`                  |
+| `alerting.opush.overrides[].group`  | Endpoint group for which the configuration will be overridden by this configuration             | `""`                  |
+| `alerting.opush.overrides[].*`      | See `alerting.opush.*` parameters                                                               | `{}`                  |
+
+[Opush](https://opu.sh) delivers push notifications to its Android, iPhone, Apple Watch and Mac apps, and can forward
+them to Slack, Discord and Telegram. Copy your push URL from the Opush app or from https://app.opu.sh.
+
+```yaml
+alerting:
+  opush:
+    push-url: "https://opu.sh/AbCdEfGhIjKlMnOpQrStUv"
+    notification-group: "gatus"
+    default-alert:
+      send-on-resolved: true
+    # Alert the whole team channel for production endpoints
+    overrides:
+      - group: "production"
+        push-url: "https://opu.sh/c/CcCcCcCcCcCcCcCcCcCc42"
+        level: "critical"
+
+endpoints:
+  - name: website
+    group: production
+    url: "https://twin.sh/health"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: opush
+        description: "healthcheck failed"
+```
+
+The push URL is a credential: anyone who has it can send notifications to you. Keep it out of public configuration
+files, for example by injecting it through an environment variable.
 
 
 #### Configuring PagerDuty alerts

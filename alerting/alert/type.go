@@ -77,6 +77,9 @@ const (
 	// TypeOpsgenie is the Type for the opsgenie alerting provider
 	TypeOpsgenie Type = "opsgenie"
 
+	// TypeOpush is the Type for the opush alerting provider
+	TypeOpush Type = "opush"
+
 	// TypePagerDuty is the Type for the pagerduty alerting provider
 	TypePagerDuty Type = "pagerduty"
 
