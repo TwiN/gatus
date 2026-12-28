@@ -128,6 +128,9 @@ const (
 	// TypeWebex is the Type for the webex alerting provider
 	TypeWebex Type = "webex"
 
+	// TypeWxPusher is the Type for the wxpusher alerting provider
+	TypeWxPusher Type = "wxpusher"
+
 	// TypeZapier is the Type for the zapier alerting provider
 	TypeZapier Type = "zapier"
 

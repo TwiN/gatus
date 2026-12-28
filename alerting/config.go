@@ -47,6 +47,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/twilio"
 	"github.com/TwiN/gatus/v5/alerting/provider/vonage"
 	"github.com/TwiN/gatus/v5/alerting/provider/webex"
+	"github.com/TwiN/gatus/v5/alerting/provider/wxpusher"
 	"github.com/TwiN/gatus/v5/alerting/provider/zapier"
 	"github.com/TwiN/gatus/v5/alerting/provider/zulip"
 	"github.com/TwiN/logr"
@@ -176,6 +177,9 @@ type Config struct {
 
 	// Webex is the configuration for the webex alerting provider
 	Webex *webex.AlertProvider `yaml:"webex,omitempty"`
+
+	// WxPusher is the configuration for the wxpusher alerting provider
+	WxPusher *wxpusher.AlertProvider `yaml:"wxpusher,omitempty"`
 
 	// Zapier is the configuration for the zapier alerting provider
 	Zapier *zapier.AlertProvider `yaml:"zapier,omitempty"`

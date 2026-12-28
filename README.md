@@ -96,6 +96,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring Twilio alerts](#configuring-twilio-alerts)
     - [Configuring Vonage alerts](#configuring-vonage-alerts)
     - [Configuring Webex alerts](#configuring-webex-alerts)
+    - [Configuring WxPusher alerts](#configuring-wxpusher-alerts)
     - [Configuring Zapier alerts](#configuring-zapier-alerts)
     - [Configuring Zulip alerts](#configuring-zulip-alerts)
     - [Configuring custom alerts](#configuring-custom-alerts)
@@ -890,6 +891,7 @@ endpoints:
 | `alerting.twilio`          | Settings for alerts of type `twilio`. <br />See [Configuring Twilio alerts](#configuring-twilio-alerts).                                | `{}`    |
 | `alerting.vonage`          | Configuration for alerts of type `vonage`. <br />See [Configuring Vonage alerts](#configuring-vonage-alerts).                           | `{}`    |
 | `alerting.webex`           | Configuration for alerts of type `webex`. <br />See [Configuring Webex alerts](#configuring-webex-alerts).                              | `{}`    |
+| `alerting.wxpusher`        | Configuration for alerts of type `wxpusher`. <br />See [Configuring WxPusher alerts](#configuring-wxpusher-alerts).                     | `{}`    |
 | `alerting.zapier`          | Configuration for alerts of type `zapier`. <br />See [Configuring Zapier alerts](#configuring-zapier-alerts).                           | `{}`    |
 | `alerting.zulip`           | Configuration for alerts of type `zulip`. <br />See [Configuring Zulip alerts](#configuring-zulip-alerts).                              | `{}`    |
 
@@ -2602,6 +2604,47 @@ endpoints:
       - type: webex
         send-on-resolved: true
 ```
+
+
+#### Configuring WxPusher alerts
+
+> This provider has been tested with mocked responses only. Live device delivery has not been verified.
+
+[WxPusher](https://wxpusher.zjiecode.com/?utm_source=gatus&utm_medium=integration&utm_campaign=native-integration&utm_content=readme-home) can send an alert to one account using its
+[Simple Push Token (SPT)](https://wxpusher.zjiecode.com/docs/spt.html?utm_source=gatus&utm_medium=integration&utm_campaign=native-integration&utm_content=readme-spt). Copy the token from **Me → SPT** in the
+mobile app. Anyone with the token can send you messages. Inject it through an environment variable.
+
+| Parameter | Description | Default |
+| --- | --- | --- |
+| `alerting.wxpusher.spt` | Full personal token, including the `SPT_` prefix | Required |
+| `alerting.wxpusher.label` | Optional public label of up to 48 letters, digits, dots, underscores or hyphens | `""` |
+| `alerting.wxpusher.default-alert` | [Default alert configuration](#setting-a-default-alert) | N/A |
+| `alerting.wxpusher.overrides` | Recipient overrides, each requiring a unique `group` and its own `spt`, with an optional `label` | `[]` |
+
+```yaml
+alerting:
+  wxpusher:
+    spt: "${WXPUSHER_SPT}"
+    default-alert:
+      failure-threshold: 3
+      success-threshold: 2
+      send-on-resolved: true
+
+endpoints:
+  - name: website
+    url: "https://example.com"
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: wxpusher
+        provider-override:
+          label: site-01
+```
+
+The example sends `Gatus alert triggered [site-01]` after three consecutive failures and
+`Gatus alert resolved [site-01]` after two consecutive successes. Only the label can be overridden on an endpoint.
+Choose a non-sensitive label. Gatus omits the endpoint name, group, URL, alert description and check results.
+Verify both messages on a test endpoint in the app. API acceptance alone does not confirm device delivery.
 
 
 #### Configuring Zapier alerts

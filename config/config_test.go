@@ -52,6 +52,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/twilio"
 	"github.com/TwiN/gatus/v5/alerting/provider/vonage"
 	"github.com/TwiN/gatus/v5/alerting/provider/webex"
+	"github.com/TwiN/gatus/v5/alerting/provider/wxpusher"
 	"github.com/TwiN/gatus/v5/alerting/provider/zapier"
 	"github.com/TwiN/gatus/v5/alerting/provider/zulip"
 	"github.com/TwiN/gatus/v5/client"
@@ -2048,6 +2049,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		Twilio:                &twilio.AlertProvider{},
 		Vonage:                &vonage.AlertProvider{},
 		Webex:                 &webex.AlertProvider{},
+		WxPusher:              &wxpusher.AlertProvider{},
 		Zapier:                &zapier.AlertProvider{},
 		Zulip:                 &zulip.AlertProvider{},
 	}
@@ -2095,6 +2097,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		{alertType: alert.TypeTwilio, expected: alertingConfig.Twilio},
 		{alertType: alert.TypeVonage, expected: alertingConfig.Vonage},
 		{alertType: alert.TypeWebex, expected: alertingConfig.Webex},
+		{alertType: alert.TypeWxPusher, expected: alertingConfig.WxPusher},
 		{alertType: alert.TypeZapier, expected: alertingConfig.Zapier},
 		{alertType: alert.TypeZulip, expected: alertingConfig.Zulip},
 	}
@@ -2168,6 +2171,83 @@ endpoints:
 	}
 	if merged.Level != "passive" || merged.Sound != "alarm" || merged.Group != "incident" {
 		t.Errorf("expected group and alert overrides, got %#v", merged)
+	}
+}
+
+func TestParseAndValidateConfigBytesWithWxPusherAlerting(t *testing.T) {
+	t.Parallel()
+	cfg, err := parseAndValidateConfigBytes([]byte(`
+alerting:
+  wxpusher:
+    spt: SPT_default
+    default-alert:
+      failure-threshold: 7
+      send-on-resolved: true
+    overrides:
+      - group: lab
+        spt: SPT_lab
+        label: group-label
+
+endpoints:
+  - name: website
+    group: lab
+    url: "https://example.com"
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: wxpusher
+        provider-override:
+          label: site-01
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Alerting == nil || cfg.Alerting.WxPusher == nil {
+		t.Fatal("missing WxPusher provider")
+	}
+	ep := cfg.Endpoints[0]
+	a := ep.Alerts[0]
+	if a.Type != alert.TypeWxPusher || a.FailureThreshold != 7 || !a.IsSendingOnResolved() {
+		t.Fatal("expected WxPusher alert defaults to be applied")
+	}
+	merged, err := cfg.Alerting.WxPusher.GetConfig(ep.Group, a)
+	if err != nil || merged.SPT != "SPT_lab" || merged.Label != "site-01" {
+		t.Fatal("expected group recipient and endpoint label")
+	}
+}
+
+func TestParseAndValidateConfigBytesWithInvalidWxPusherAlerting(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, defaultSPT, groupSPT string
+	}{
+		{"missing default token", "", "SPT_lab"},
+		{"missing group token", "SPT_default", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := parseAndValidateConfigBytes([]byte(fmt.Sprintf(`
+alerting:
+  wxpusher:
+    spt: %q
+    overrides:
+      - group: lab
+        spt: %q
+endpoints:
+  - name: website
+    group: lab
+    url: "https://example.com"
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: wxpusher
+`, tc.defaultSPT, tc.groupSPT)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg.Alerting == nil || cfg.Alerting.WxPusher != nil || cfg.Alerting.GetAlertingProviderByAlertType(alert.TypeWxPusher) != nil {
+				t.Fatal("invalid recipient configuration must disable the entire WxPusher provider")
+			}
+		})
 	}
 }
 
