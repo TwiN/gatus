@@ -992,6 +992,44 @@ func TestIntegrationEvaluateHealthWithErrorAndHideURL(t *testing.T) {
 	}
 }
 
+func TestEndpoint_EvaluateHealthDoesNotExposeURLCredentials(t *testing.T) {
+	client.InjectHTTPClient(nil)
+	scenarios := []struct {
+		name     string
+		url      string
+		hideURL  bool
+		expected string // start of the error
+	}{
+		{name: "no-credentials", url: "http://127.0.0.1:1/a?token=secret", expected: `Get "http://127.0.0.1:1/a?token=secret": `},
+		{name: "password", url: "http://user:secret@127.0.0.1:1/a", expected: `Get "http://<redacted>@127.0.0.1:1/a": `},
+		{name: "encoded-password", url: "http://user:se%2Fcret@127.0.0.1:1/a", expected: `Get "http://<redacted>@127.0.0.1:1/a": `},
+		{name: "token-as-username", url: "http://secret@127.0.0.1:1/a", expected: `Get "http://<redacted>@127.0.0.1:1/a": `},
+		{name: "tls", url: "tls://user:secret@127.0.0.1:1", expected: "dial tcp: address <redacted>@127.0.0.1:1: "},
+		{name: "tls-with-special-characters", url: "tls://user:sec*ret@127.0.0.1:1", expected: "dial tcp: address <redacted>@127.0.0.1:1: "},
+		{name: "hide-url", url: "http://127.0.0.1:1/a?token=secret", hideURL: true, expected: `Get "<redacted>": `},
+		{name: "hide-url-with-password", url: "http://user:secret@127.0.0.1:1/a?token=secret", hideURL: true, expected: `Get "<redacted>": `},
+		{name: "hide-url-with-token-as-username", url: "http://secret@127.0.0.1:1/a", hideURL: true, expected: `Get "<redacted>": `},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			endpoint := Endpoint{
+				Name:         "example",
+				URL:          scenario.url,
+				Conditions:   []Condition{"[CONNECTED] == true"},
+				ClientConfig: &client.Config{Timeout: 5 * time.Second},
+				UIConfig:     &ui.Config{HideURL: scenario.hideURL},
+			}
+			if err := endpoint.ValidateAndSetDefaults(); err != nil {
+				t.Fatal("did not expect an error, got", err)
+			}
+			result := endpoint.EvaluateHealth()
+			if len(result.Errors) != 1 || !strings.HasPrefix(result.Errors[0], scenario.expected) {
+				t.Errorf("expected one error starting with %q, got %q", scenario.expected, result.Errors)
+			}
+		})
+	}
+}
+
 func TestIntegrationEvaluateHealthForDNS(t *testing.T) {
 	conditionSuccess := Condition("[DNS_RCODE] == NOERROR")
 	conditionBody := Condition("[BODY] == pat(*.*.*.*)")
