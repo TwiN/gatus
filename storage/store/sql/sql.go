@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
@@ -15,8 +16,9 @@ import (
 	"github.com/TwiN/gatus/v5/storage/store/common"
 	"github.com/TwiN/gatus/v5/storage/store/common/paging"
 	"github.com/TwiN/gocache/v2"
+	"github.com/TwiN/health"
 	"github.com/TwiN/logr"
-	_ "github.com/lib/pq"
+	"github.com/lib/pq"
 	_ "modernc.org/sqlite"
 )
 
@@ -63,6 +65,44 @@ type Store struct {
 
 	maximumNumberOfResults int // maximum number of results that an endpoint can have
 	maximumNumberOfEvents  int // maximum number of events that an endpoint can have
+
+	healthMu  sync.Mutex
+	unhealthy bool
+	closed    bool
+}
+
+func isPostgresReadOnlyError(err error, onBegin bool) bool {
+	var pqErr *pq.Error
+	if !errors.As(err, &pqErr) {
+		return false
+	}
+	if pqErr.Code == "25006" { // read_only_sql_transaction
+		return true
+	}
+	// lib/pq sends "BEGIN READ WRITE" for db.Begin(); during recovery PostgreSQL rejects it with 0A000.
+	return onBegin && pqErr.Code == "0A000"
+}
+
+func (s *Store) markUnhealthyIfReadOnly(err error, onBegin bool) {
+	if s.driver != "postgres" || err == nil || !isPostgresReadOnlyError(err, onBegin) {
+		return
+	}
+	s.healthMu.Lock()
+	defer s.healthMu.Unlock()
+	if s.closed || s.unhealthy {
+		return
+	}
+	s.unhealthy = true
+	logr.Errorf("[sql.markUnhealthyIfReadOnly] Marking application unhealthy due to read-only PostgreSQL error: %s", err.Error())
+	health.SetUnhealthy("postgres database is read-only")
+}
+
+func (s *Store) beginTx() (*sql.Tx, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		s.markUnhealthyIfReadOnly(err, true)
+	}
+	return tx, err
 }
 
 // NewStore initializes the database and creates the schema if it doesn't already exist in the path specified
@@ -115,7 +155,7 @@ func (s *Store) createSchema() error {
 // GetAllEndpointStatuses returns all monitored endpoint.Status
 // with a subset of endpoint.Result defined by the page and pageSize parameters
 func (s *Store) GetAllEndpointStatuses(params *paging.EndpointStatusParams) ([]*endpoint.Status, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +185,7 @@ func (s *Store) GetEndpointStatus(groupName, endpointName string, params *paging
 
 // GetEndpointStatusByKey returns the endpoint status for a given key
 func (s *Store) GetEndpointStatusByKey(key string, params *paging.EndpointStatusParams) (*endpoint.Status, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return nil, err
 	}
@@ -165,7 +205,7 @@ func (s *Store) GetUptimeByKey(key string, from, to time.Time) (float64, error) 
 	if from.After(to) {
 		return 0, common.ErrInvalidTimeRange
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return 0, err
 	}
@@ -190,7 +230,7 @@ func (s *Store) GetAverageResponseTimeByKey(key string, from, to time.Time) (int
 	if from.After(to) {
 		return 0, common.ErrInvalidTimeRange
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return 0, err
 	}
@@ -215,7 +255,7 @@ func (s *Store) GetHourlyAverageResponseTimeByKey(key string, from, to time.Time
 	if from.After(to) {
 		return nil, common.ErrInvalidTimeRange
 	}
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return nil, err
 	}
@@ -236,8 +276,11 @@ func (s *Store) GetHourlyAverageResponseTimeByKey(key string, from, to time.Time
 }
 
 // InsertEndpointResult adds the observed result for the specified endpoint into the store
-func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Result) error {
-	tx, err := s.db.Begin()
+func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Result) (err error) {
+	defer func() {
+		s.markUnhealthyIfReadOnly(err, false)
+	}()
+	tx, err := s.beginTx()
 	if err != nil {
 		return err
 	}
@@ -424,6 +467,7 @@ func (s *Store) DeleteAllEndpointStatusesNotInKeys(keys []string) int {
 		result, err = s.db.Exec(query, args...)
 	}
 	if err != nil {
+		s.markUnhealthyIfReadOnly(err, false)
 		logr.Errorf("[sql.DeleteAllEndpointStatusesNotInKeys] Failed to delete rows that do not belong to any of keys=%v: %s", keys, err.Error())
 		return 0
 	}
@@ -457,9 +501,12 @@ func (s *Store) GetTriggeredEndpointAlert(ep *endpoint.Endpoint, alert *alert.Al
 
 // UpsertTriggeredEndpointAlert inserts/updates a triggered alert for an endpoint
 // Used for persistence of triggered alerts across application restarts
-func (s *Store) UpsertTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAlert *alert.Alert) error {
+func (s *Store) UpsertTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAlert *alert.Alert) (err error) {
+	defer func() {
+		s.markUnhealthyIfReadOnly(err, false)
+	}()
 	//logr.Debugf("[sql.UpsertTriggeredEndpointAlert] Upserting triggered alert with checksum=%s for endpoint with key=%s", triggeredAlert.Checksum(), ep.Key())
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return err
 	}
@@ -499,14 +546,18 @@ func (s *Store) UpsertTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAle
 	}
 	if err = tx.Commit(); err != nil {
 		_ = tx.Rollback()
+		s.markUnhealthyIfReadOnly(err, false)
 	}
 	return nil
 }
 
 // DeleteTriggeredEndpointAlert deletes a triggered alert for an endpoint
-func (s *Store) DeleteTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAlert *alert.Alert) error {
+func (s *Store) DeleteTriggeredEndpointAlert(ep *endpoint.Endpoint, triggeredAlert *alert.Alert) (err error) {
+	defer func() {
+		s.markUnhealthyIfReadOnly(err, false)
+	}()
 	//logr.Debugf("[sql.DeleteTriggeredEndpointAlert] Deleting triggered alert with checksum=%s for endpoint with key=%s", triggeredAlert.Checksum(), ep.Key())
-	_, err := s.db.Exec("DELETE FROM endpoint_alerts_triggered WHERE configuration_checksum = $1 AND endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $2 LIMIT 1)", triggeredAlert.Checksum(), ep.Key())
+	_, err = s.db.Exec("DELETE FROM endpoint_alerts_triggered WHERE configuration_checksum = $1 AND endpoint_id = (SELECT endpoint_id FROM endpoints WHERE endpoint_key = $2 LIMIT 1)", triggeredAlert.Checksum(), ep.Key())
 	return err
 }
 
@@ -535,6 +586,7 @@ func (s *Store) DeleteAllTriggeredAlertsNotInChecksumsByEndpoint(ep *endpoint.En
 		result, err = s.db.Exec(query, args...)
 	}
 	if err != nil {
+		s.markUnhealthyIfReadOnly(err, false)
 		logr.Errorf("[sql.DeleteAllTriggeredAlertsNotInChecksumsByEndpoint] Failed to delete rows for endpoint with key=%s that do not belong to any of checksums=%v: %s", ep.Key(), checksums, err.Error())
 		return 0
 	}
@@ -563,7 +615,9 @@ func (s *Store) HasEndpointStatusNewerThan(key string, timestamp time.Time) (boo
 
 // Clear deletes everything from the store
 func (s *Store) Clear() {
-	_, _ = s.db.Exec("DELETE FROM endpoints")
+	if _, err := s.db.Exec("DELETE FROM endpoints"); err != nil {
+		s.markUnhealthyIfReadOnly(err, false)
+	}
 	if s.writeThroughCache != nil {
 		_ = s.writeThroughCache.DeleteKeysByPattern("*")
 	}
@@ -576,6 +630,13 @@ func (s *Store) Save() error {
 
 // Close the database handle
 func (s *Store) Close() {
+	s.healthMu.Lock()
+	s.closed = true
+	if s.unhealthy {
+		s.unhealthy = false
+		health.SetHealthy()
+	}
+	s.healthMu.Unlock()
 	_ = s.db.Close()
 	if s.writeThroughCache != nil {
 		// Clear the cache too. If the store's been closed, we don't want to keep the cache around.
@@ -608,6 +669,7 @@ func (s *Store) insertEndpointEvent(tx *sql.Tx, endpointID int64, event *endpoin
 		event.Timestamp.UTC(),
 	)
 	if err != nil {
+		s.markUnhealthyIfReadOnly(err, false)
 		return err
 	}
 	return nil
@@ -1166,7 +1228,7 @@ func extractKeyAndParamsFromCacheKey(cacheKey string) (string, *paging.EndpointS
 
 // GetAllSuiteStatuses returns all monitored suite statuses
 func (s *Store) GetAllSuiteStatuses(params *paging.SuiteStatusParams) ([]*suite.Status, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return nil, err
 	}
@@ -1233,7 +1295,7 @@ func (s *Store) GetAllSuiteStatuses(params *paging.SuiteStatusParams) ([]*suite.
 
 // GetSuiteStatusByKey returns the suite status for a given key
 func (s *Store) GetSuiteStatusByKey(key string, params *paging.SuiteStatusParams) (*suite.Status, error) {
-	tx, err := s.db.Begin()
+	tx, err := s.beginTx()
 	if err != nil {
 		return nil, err
 	}
@@ -1289,8 +1351,11 @@ func (s *Store) GetSuiteStatusByKey(key string, params *paging.SuiteStatusParams
 }
 
 // InsertSuiteResult adds the observed result for the specified suite into the store
-func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
-	tx, err := s.db.Begin()
+func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) (err error) {
+	defer func() {
+		s.markUnhealthyIfReadOnly(err, false)
+	}()
+	tx, err := s.beginTx()
 	if err != nil {
 		return err
 	}
@@ -1378,6 +1443,7 @@ func (s *Store) DeleteAllSuiteStatusesNotInKeys(keys []string) int {
 		logr.Debugf("[sql.DeleteAllSuiteStatusesNotInKeys] No keys provided, deleting all suites")
 		result, err := s.db.Exec("DELETE FROM suites")
 		if err != nil {
+			s.markUnhealthyIfReadOnly(err, false)
 			logr.Errorf("[sql.DeleteAllSuiteStatusesNotInKeys] Failed to delete all suites: %s", err.Error())
 			return 0
 		}
@@ -1419,6 +1485,7 @@ func (s *Store) DeleteAllSuiteStatusesNotInKeys(keys []string) int {
 	}
 	result, err := s.db.Exec(query, args...)
 	if err != nil {
+		s.markUnhealthyIfReadOnly(err, false)
 		logr.Errorf("[sql.DeleteAllSuiteStatusesNotInKeys] Failed to delete suites: %s", err.Error())
 		return 0
 	}
