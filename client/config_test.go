@@ -184,3 +184,44 @@ func TestConfig_TlsIsValid(t *testing.T) {
 		})
 	}
 }
+
+func TestConfig_getHTTPClient_rebuildOnKeepAliveChange(t *testing.T) {
+	config := &Config{StoreCookies: true}
+	if err := config.ValidateAndSetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	original := config.getHTTPClient()
+	defer original.CloseIdleConnections()
+	if config.getHTTPClient() != original {
+		t.Fatal("HTTP client unexpectedly rebuilt without a configuration change")
+	}
+	target, err := url.Parse("https://example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	original.Jar.SetCookies(target, []*http.Cookie{{Name: "session", Value: "test-value"}})
+	config.DisableKeepAlives = true
+	fresh := config.getHTTPClient()
+	defer fresh.CloseIdleConnections()
+	if fresh == original || !fresh.Transport.(*http.Transport).DisableKeepAlives {
+		t.Fatal("HTTP client must rebuild with keep-alives disabled")
+	}
+	if original.Transport.(*http.Transport).DisableKeepAlives {
+		t.Fatal("the original transport must not be mutated")
+	}
+	if config.getHTTPClient() != fresh {
+		t.Fatal("fresh-connection client unexpectedly rebuilt again")
+	}
+	config.DisableKeepAlives = false
+	pooled := config.getHTTPClient()
+	defer pooled.CloseIdleConnections()
+	if pooled == fresh || pooled.Transport.(*http.Transport).DisableKeepAlives {
+		t.Fatal("HTTP client must rebuild with keep-alives enabled")
+	}
+	for _, httpClient := range []*http.Client{fresh, pooled} {
+		cookies := httpClient.Jar.Cookies(target)
+		if len(cookies) != 1 || cookies[0].Name != "session" || cookies[0].Value != "test-value" {
+			t.Fatalf("cookies lost across transport rebuild: %v", cookies)
+		}
+	}
+}

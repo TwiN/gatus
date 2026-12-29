@@ -505,6 +505,9 @@ Here are some examples of conditions you can use:
 | `[DOMAIN_EXPIRATION]`      | Resolves into the duration before the domain expires (valid units are "s", "m", "h".)     | `24h`, `48h`, `1234h56m78s`                  |
 | `[DNS_RCODE]`              | Resolves into the DNS status of the response                                              | `NOERROR`                                    |
 
+For HTTP endpoints, using `[CERTIFICATE_EXPIRATION]` in a condition or a suite
+store disables connection reuse so certificate rotations are observed on the next check.
+
 
 #### Functions
 | Function | Description                                                                                                                                                                                                                         | Example                            |
