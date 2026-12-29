@@ -386,6 +386,55 @@ func TestConfig_HasLoadedConfigurationBeenModified(t *testing.T) {
 			t.Errorf("expected config.HasLoadedConfigurationBeenModified() to return true because a new file has been added in the directory")
 		}
 	})
+	t.Run("config-directory-file-removed", func(t *testing.T) {
+		dir := t.TempDir()
+		for name, content := range map[string]string{
+			"config.yaml": "endpoints:\n  - name: website\n    url: https://twin.sh/health\n    conditions:\n      - \"[STATUS] == 200\"\n",
+			"extra.yaml":  "metrics: true\n",
+		} {
+			if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+				t.Fatalf("failed to write config file: %v", err)
+			}
+		}
+		config, err := LoadConfiguration(dir)
+		if err != nil {
+			t.Fatalf("failed to load configuration: %v", err)
+		}
+		if config.HasLoadedConfigurationBeenModified() {
+			t.Errorf("expected config.HasLoadedConfigurationBeenModified() to return false because nothing has happened since it was created")
+		}
+		if err = os.Remove(filepath.Join(dir, "extra.yaml")); err != nil {
+			t.Fatalf("failed to remove config file: %v", err)
+		}
+		if !config.HasLoadedConfigurationBeenModified() {
+			t.Errorf("expected config.HasLoadedConfigurationBeenModified() to return true because a file has been removed from the directory")
+		}
+		config.UpdateLastFileModTime()
+		if config.HasLoadedConfigurationBeenModified() {
+			t.Errorf("expected config.HasLoadedConfigurationBeenModified() to return false after UpdateLastFileModTime()")
+		}
+	})
+	t.Run("config-directory-file-added-with-older-mod-time", func(t *testing.T) {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "config.yaml"), []byte("endpoints:\n  - name: website\n    url: https://twin.sh/health\n    conditions:\n      - \"[STATUS] == 200\"\n"), 0o644); err != nil {
+			t.Fatalf("failed to write config file: %v", err)
+		}
+		config, err := LoadConfiguration(dir)
+		if err != nil {
+			t.Fatalf("failed to load configuration: %v", err)
+		}
+		extra := filepath.Join(dir, "extra.yaml")
+		if err = os.WriteFile(extra, []byte("metrics: true\n"), 0o644); err != nil {
+			t.Fatalf("failed to add config file: %v", err)
+		}
+		past := time.Now().Add(-time.Hour)
+		if err = os.Chtimes(extra, past, past); err != nil {
+			t.Fatalf("failed to set config file mod time: %v", err)
+		}
+		if !config.HasLoadedConfigurationBeenModified() {
+			t.Errorf("expected config.HasLoadedConfigurationBeenModified() to return true because a file has been added in the directory")
+		}
+	})
 }
 
 func TestParseAndValidateConfigBytes(t *testing.T) {
