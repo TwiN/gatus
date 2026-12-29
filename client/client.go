@@ -365,6 +365,8 @@ func sshPasswordAuthMethods(password string) []ssh.AuthMethod {
 	}
 }
 
+const sshIdentificationPrefix = "SSH-"
+
 func CheckSSHBanner(address string, cfg *Config) (bool, int, error) {
 	var port string
 	if strings.Contains(address, ":") {
@@ -385,12 +387,28 @@ func CheckSSHBanner(address string, cfg *Config) (bool, int, error) {
 	}
 	defer conn.Close()
 	conn.SetReadDeadline(time.Now().Add(time.Second))
-	buf := make([]byte, 256)
-	_, err = io.ReadAtLeast(conn, buf, 1)
-	if err != nil {
+	if err = checkSSHIdentification(conn); err != nil {
 		return false, 1, err
 	}
-	return true, 0, err
+	return true, 0, nil
+}
+
+// checkSSHIdentification reads the server's first lines and verifies that one of them begins with "SSH-".
+// RFC 4253 section 4.2 lets a server send other lines before its identification string, so those are skipped.
+func checkSSHIdentification(r io.Reader) error {
+	reader := bufio.NewReader(io.LimitReader(r, 8192))
+	for {
+		line, err := reader.ReadString('\n')
+		if strings.HasPrefix(line, sshIdentificationPrefix) {
+			return nil
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return errors.New("server did not send an SSH identification string")
+			}
+			return err
+		}
+	}
 }
 
 // ExecuteSSHCommand executes a command to an address using the SSH protocol.
