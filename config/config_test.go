@@ -388,6 +388,62 @@ func TestConfig_HasLoadedConfigurationBeenModified(t *testing.T) {
 	})
 }
 
+// A file modified while the configuration is being loaded (after it was read, before the
+// load ended) must be reported as modified. LoadConfiguration used to record the time at
+// the END of the load, so such a file looked older than the load and was never reloaded.
+func TestConfig_HasLoadedConfigurationBeenModified_WhenModifiedDuringLoad(t *testing.T) {
+	t.Parallel()
+	const content = `endpoints:
+  - name: website
+    url: https://twin.sh/health
+    conditions:
+      - "[STATUS] == 200"
+`
+	scenarios := []struct {
+		name       string
+		configPath func(dir string) string
+	}{
+		{name: "config-file-as-config-path", configPath: func(dir string) string { return filepath.Join(dir, "config.yaml") }},
+		{name: "config-directory-as-config-path", configPath: func(dir string) string { return dir }},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			dir := t.TempDir()
+			configFilePath := filepath.Join(dir, "config.yaml")
+			if err := os.WriteFile(configFilePath, []byte(content), 0o644); err != nil {
+				t.Fatalf("failed to write config file: %v", err)
+			}
+			// Make sure the file is clearly older than the load
+			past := time.Now().Add(-time.Minute)
+			if err := os.Chtimes(configFilePath, past, past); err != nil {
+				t.Fatalf("failed to set config file mod time: %v", err)
+			}
+			loadStartedAt := time.Now()
+			config, err := LoadConfiguration(scenario.configPath(dir))
+			loadEndedAt := time.Now()
+			if err != nil {
+				t.Fatalf("failed to load configuration: %v", err)
+			}
+			if config.HasLoadedConfigurationBeenModified() {
+				t.Fatal("expected config.HasLoadedConfigurationBeenModified() to return false because nothing has happened since it was loaded")
+			}
+			// Simulate a write that landed in the middle of the load
+			duringLoad := loadStartedAt.Add(loadEndedAt.Sub(loadStartedAt) / 2)
+			if err = os.Chtimes(configFilePath, duringLoad, duringLoad); err != nil {
+				t.Fatalf("failed to set config file mod time: %v", err)
+			}
+			if info, err := os.Stat(configFilePath); err != nil {
+				t.Fatalf("failed to stat config file: %v", err)
+			} else if !info.ModTime().Equal(duringLoad) {
+				t.Skipf("file system does not keep sub-second modification times (wanted %s, got %s)", duringLoad, info.ModTime())
+			}
+			if !config.HasLoadedConfigurationBeenModified() {
+				t.Error("expected config.HasLoadedConfigurationBeenModified() to return true because the config file was modified while the configuration was being loaded")
+			}
+		})
+	}
+}
+
 func TestParseAndValidateConfigBytes(t *testing.T) {
 	file := t.TempDir() + "/test.db"
 	config, err := parseAndValidateConfigBytes([]byte(fmt.Sprintf(`

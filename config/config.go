@@ -172,31 +172,37 @@ func (config *Config) GetExternalEndpointByKey(key string) *endpoint.ExternalEnd
 // HasLoadedConfigurationBeenModified returns whether one of the file that the
 // configuration has been loaded from has been modified since it was last read
 func (config *Config) HasLoadedConfigurationBeenModified() bool {
-	lastMod := config.lastFileModTime.Unix()
 	fileInfo, err := os.Stat(config.configPath)
 	if err != nil {
 		return false
 	}
 	if fileInfo.IsDir() {
 		err = walkConfigDir(config.configPath, func(path string, d fs.DirEntry, err error) error {
-			if info, err := d.Info(); err == nil && lastMod < info.ModTime().Unix() {
+			if info, err := d.Info(); err == nil && info.ModTime().After(config.lastFileModTime) {
 				return errEarlyReturn
 			}
 			return nil
 		})
 		return errors.Is(err, errEarlyReturn)
 	}
-	return !fileInfo.ModTime().IsZero() && config.lastFileModTime.Unix() < fileInfo.ModTime().Unix()
+	return !fileInfo.ModTime().IsZero() && fileInfo.ModTime().After(config.lastFileModTime)
 }
 
-// UpdateLastFileModTime refreshes Config.lastFileModTime
-func (config *Config) UpdateLastFileModTime() {
-	config.lastFileModTime = time.Now()
+// UpdateLastFileModTime sets the time against which HasLoadedConfigurationBeenModified compares
+// the modification time of the configuration files.
+//
+// Pass a time taken BEFORE the configuration files were read: with a time taken after, a
+// file modified between the read and that time would never be detected.
+func (config *Config) UpdateLastFileModTime(t time.Time) {
+	config.lastFileModTime = t
 }
 
 // LoadConfiguration loads the full configuration composed of the main configuration file
 // and all composed configuration files
 func LoadConfiguration(configPath string) (*Config, error) {
+	// Taken before any file is read: a file modified while the configuration is being
+	// loaded must be seen as modified by HasLoadedConfigurationBeenModified.
+	loadStartedAt := time.Now()
 	var configBytes []byte
 	var fileInfo os.FileInfo
 	var usedConfigPath string
@@ -253,7 +259,7 @@ func LoadConfiguration(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("error parsing config: %w", err)
 	}
 	config.configPath = usedConfigPath
-	config.UpdateLastFileModTime()
+	config.UpdateLastFileModTime(loadStartedAt)
 	return config, nil
 }
 

@@ -231,13 +231,15 @@ func listenToConfigurationFileChanges(cfg *config.Config) {
 			stop(cfg)
 			time.Sleep(time.Second) // Wait a bit to make sure everything is done.
 			save()
+			loadStartedAt := time.Now()
 			updatedConfig, err := loadConfiguration()
 			if err != nil {
 				if cfg.SkipInvalidConfigUpdate {
 					logr.Errorf("[main.listenToConfigurationFileChanges] Failed to load new configuration: %s", err.Error())
 					logr.Error("[main.listenToConfigurationFileChanges] The configuration file was updated, but it is not valid. The old configuration will continue being used.")
-					// Update the last file modification time to avoid trying to process the same invalid configuration again
-					cfg.UpdateLastFileModTime()
+					// Update the last file modification time to avoid trying to process the same invalid configuration again.
+					// Use the time from before the load, so a fix written while it was being read is not missed.
+					cfg.UpdateLastFileModTime(loadStartedAt)
 					continue
 				} else {
 					panic(err)
