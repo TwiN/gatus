@@ -91,7 +91,8 @@ type Config struct {
 	// handshake is needed for each certificate-expiration check.
 	DisableKeepAlives bool `yaml:"-"`
 
-	httpClient *http.Client
+	httpClient                  *http.Client
+	httpClientDisableKeepAlives bool
 }
 
 // DNSResolverConfig is the parsed configuration from the DNSResolver config string.
@@ -221,6 +222,14 @@ func (t *TLSConfig) isValid() error {
 
 // getHTTPClient return an HTTP client matching the Config's parameters.
 func (c *Config) getHTTPClient() *http.Client {
+	// Revalidation may change whether fresh connections are required. Never
+	// modify a transport after it has been used; rebuild it instead.
+	var jar http.CookieJar
+	if c.httpClient != nil && c.httpClientDisableKeepAlives != c.DisableKeepAlives {
+		jar = c.httpClient.Jar
+		c.httpClient.CloseIdleConnections()
+		c.httpClient = nil
+	}
 	tlsConfig := &tls.Config{
 		InsecureSkipVerify: c.Insecure,
 	}
@@ -291,12 +300,16 @@ func (c *Config) getHTTPClient() *http.Client {
 			}
 		}
 		if c.StoreCookies {
-			jar, err := cookiejar.New(nil)
-			if err != nil {
-				logr.Fatalf("[client.getHTTPClient] Failed to initialize cookie jar: %v", err)
+			if jar == nil {
+				var err error
+				jar, err = cookiejar.New(nil)
+				if err != nil {
+					logr.Fatalf("[client.getHTTPClient] Failed to initialize cookie jar: %v", err)
+				}
 			}
 			c.httpClient.Jar = jar
 		}
+		c.httpClientDisableKeepAlives = c.DisableKeepAlives
 	}
 	return c.httpClient
 }

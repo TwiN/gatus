@@ -247,10 +247,10 @@ func (e *Endpoint) ValidateAndSetDefaults() error {
 	}
 	// TLS state belongs to the connection, not the request. A pooled HTTP
 	// connection can report the old certificate indefinitely after a renewal.
-	// Only certificate-checking endpoints need a fresh connection every time.
-	if e.Type() == TypeHTTP && e.needsFreshCertificate() {
-		e.ClientConfig.DisableKeepAlives = true
-	}
+	// Only certificate-checking HTTP endpoints should pay the cost of a new
+	// TCP/TLS handshake for every probe. Revalidation must also restore
+	// connection reuse when certificate monitoring is removed.
+	e.ClientConfig.DisableKeepAlives = e.Type() == TypeHTTP && e.needsFreshCertificate()
 	for _, maintenanceWindow := range e.MaintenanceWindows {
 		if err := maintenanceWindow.ValidateAndSetDefaults(); err != nil {
 			return err

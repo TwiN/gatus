@@ -121,3 +121,71 @@ func TestEndpointCertificateFreshConnectionsOnlyWhenNeeded(t *testing.T) {
 		})
 	}
 }
+
+// TestEndpointCertificateRotationAfterRevalidation covers callers that reuse an
+// endpoint after changing its conditions. File-based hot reload builds fresh endpoints.
+func TestEndpointCertificateRotationAfterRevalidation(t *testing.T) {
+	soon := newRotationTestCertificate(t, 1, time.Now().Add(time.Hour))
+	renewed := newRotationTestCertificate(t, 2, time.Now().Add(72*time.Hour))
+	var current atomic.Pointer[tls.Certificate]
+	current.Store(soon)
+	var handshakes atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	server.TLS = &tls.Config{
+		GetConfigForClient: func(_ *tls.ClientHelloInfo) (*tls.Config, error) {
+			handshakes.Add(1)
+			return &tls.Config{Certificates: []tls.Certificate{*current.Load()}}, nil
+		},
+	}
+	server.StartTLS()
+	defer server.Close()
+	ep := &Endpoint{
+		Name:         "revalidation",
+		URL:          server.URL,
+		ClientConfig: &client.Config{Insecure: true, Timeout: 5 * time.Second},
+		Conditions:   []Condition{"[STATUS] == 204"},
+	}
+	if err := ep.ValidateAndSetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	defer ep.Close()
+	for i := 0; i < 2; i++ {
+		if result := ep.EvaluateHealth(); !result.Success {
+			t.Fatalf("status probe failed: %+v", result)
+		}
+	}
+	if got := handshakes.Load(); got != 1 {
+		t.Fatalf("ordinary status probes should share one TLS connection; got %d handshakes", got)
+	}
+
+	// Rotate without closing the original pooled connection, then enable expiry checks.
+	current.Store(renewed)
+	ep.Conditions = append(ep.Conditions, "[CERTIFICATE_EXPIRATION] > 24h")
+	if err := ep.ValidateAndSetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	if result := ep.EvaluateHealth(); !result.Success || result.CertificateExpiration < 24*time.Hour {
+		t.Fatalf("revalidated certificate check did not observe renewal: %+v", result)
+	}
+	current.Store(soon)
+	if result := ep.EvaluateHealth(); result.Success || result.CertificateExpiration >= 24*time.Hour {
+		t.Fatalf("certificate downgrade was not observed after revalidation: %+v", result)
+	}
+
+	// Removing the expiry condition should restore normal connection pooling.
+	ep.Conditions = ep.Conditions[:1]
+	if err := ep.ValidateAndSetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	before := handshakes.Load()
+	for i := 0; i < 2; i++ {
+		if result := ep.EvaluateHealth(); !result.Success {
+			t.Fatalf("status probe failed after removing expiry condition: %+v", result)
+		}
+	}
+	if got := handshakes.Load() - before; got != 1 {
+		t.Fatalf("expected connection pooling to be restored; got %d new handshakes", got)
+	}
+}
