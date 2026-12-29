@@ -393,6 +393,8 @@ Here are a few cases in which suites could be useful:
 | `suites[].endpoints[].store`      | Map of values to extract from the response and store in the suite context (stored even on failure). | `{}`          |
 | `suites[].endpoints[].always-run` | Whether to execute this endpoint even if previous endpoints in the suite failed.                    | `false`       |
 
+Gatus checks the suite timeout before starting each endpoint. Once the timeout expires, no new endpoints start, including those with `always-run: true`. A request already in progress can still finish.
+
 **Note**: Suite-level alerts are not supported yet. Configure alerts on individual endpoints within the suite instead.
 
 #### Using Context in Endpoints

@@ -125,8 +125,6 @@ func (s *Suite) Execute() *Result {
 		Timestamp:       start,
 		EndpointResults: make([]*endpoint.Result, 0, len(s.Endpoints)),
 	}
-	// Set up timeout for the entire suite execution
-	timeoutChan := time.After(s.Timeout)
 	// Execute each endpoint sequentially
 	suiteHasFailed := false
 	for _, ep := range s.Endpoints {
@@ -134,16 +132,14 @@ func (s *Suite) Execute() *Result {
 		if suiteHasFailed && !ep.AlwaysRun {
 			continue
 		}
-		// Check timeout
-		select {
-		case <-timeoutChan:
+		// The suite deadline also applies to AlwaysRun endpoints.
+		epStartTime := time.Now()
+		if epStartTime.Sub(start) >= s.Timeout {
 			result.AddError(fmt.Sprintf("suite execution timed out after %v", s.Timeout))
 			result.Success = false
 			break
-		default:
 		}
 		// Execute endpoint with context
-		epStartTime := time.Now()
 		epResult := ep.EvaluateHealthWithContext(ctx)
 		epDuration := time.Since(epStartTime)
 		// Set endpoint name, timestamp, and duration on the result
