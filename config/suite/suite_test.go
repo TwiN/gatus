@@ -1,12 +1,16 @@
 package suite
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/TwiN/gatus/v5/client"
 	"github.com/TwiN/gatus/v5/config/endpoint"
 	"github.com/TwiN/gatus/v5/config/gontext"
+	"github.com/TwiN/gatus/v5/test"
 )
 
 func TestSuite_ValidateAndSetDefaults(t *testing.T) {
@@ -285,7 +289,52 @@ func TestStoreResultValuesWithInvalidPath(t *testing.T) {
 	}
 }
 
+func mockSuiteRequests(t *testing.T, delay time.Duration, wantRequests int) {
+	t.Helper()
+	var requests int
+	client.InjectHTTPClient(&http.Client{Transport: test.MockRoundTripper(func(*http.Request) *http.Response {
+		requests++
+		time.Sleep(delay)
+		return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody}
+	})})
+	t.Cleanup(func() {
+		client.InjectHTTPClient(nil)
+		if requests != wantRequests {
+			t.Errorf("request count: got %d, want %d", requests, wantRequests)
+		}
+	})
+}
+
+func TestSuite_ExecuteStopsAtTimeout(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		mockSuiteRequests(t, 2*time.Second, 1)
+		suite := &Suite{
+			Name:    "test-suite",
+			Timeout: time.Second,
+			Endpoints: []*endpoint.Endpoint{
+				{Name: "slow", URL: "http://127.0.0.1/slow", Conditions: []endpoint.Condition{"[STATUS] == 200"}},
+				{Name: "next", URL: "http://127.0.0.1/next", Conditions: []endpoint.Condition{"[STATUS] == 200"}},
+				{Name: "cleanup", URL: "http://127.0.0.1/cleanup", Conditions: []endpoint.Condition{"[STATUS] == 200"}, AlwaysRun: true},
+			},
+		}
+		if err := suite.ValidateAndSetDefaults(); err != nil {
+			t.Fatal(err)
+		}
+		result := suite.Execute()
+		if result.Success || len(result.Errors) != 1 || result.Errors[0] != "suite execution timed out after 1s" {
+			t.Fatalf("expected a suite timeout, got %+v", result)
+		}
+		if len(result.EndpointResults) != 1 {
+			t.Fatalf("expected only the first endpoint to run, got %d results", len(result.EndpointResults))
+		}
+		if first := result.EndpointResults[0]; first.Name != "slow" || !first.Success {
+			t.Errorf("expected the first endpoint's successful result, got %+v", first)
+		}
+	})
+}
+
 func TestSuite_ExecuteWithAlwaysRunEndpoints(t *testing.T) {
+	mockSuiteRequests(t, 0, 3)
 	suite := &Suite{
 		Name: "test-suite",
 		Endpoints: []*endpoint.Endpoint{
@@ -344,6 +393,7 @@ func TestSuite_ExecuteWithAlwaysRunEndpoints(t *testing.T) {
 }
 
 func TestSuite_ExecuteWithoutAlwaysRunEndpoints(t *testing.T) {
+	mockSuiteRequests(t, 0, 2)
 	suite := &Suite{
 		Name: "test-suite",
 		Endpoints: []*endpoint.Endpoint{
