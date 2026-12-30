@@ -185,8 +185,15 @@ func (provider *AlertProvider) buildIssueBody(ep *endpoint.Endpoint, alert *aler
 	if alertDescription := alert.GetDescription(); len(alertDescription) > 0 {
 		description = ":\n> " + alertDescription
 	}
+	var formattedErrors string
+	if len(result.Errors) > 0 {
+		formattedErrors = "\n\n## Errors\n"
+		for _, err := range result.Errors {
+			formattedErrors += fmt.Sprintf("```\n%s\n```\n", err)
+		}
+	}
 	message := fmt.Sprintf("An alert for **%s** has been triggered due to having failed %d time(s) in a row", ep.DisplayName(), alert.FailureThreshold)
-	return message + description + formattedConditionResults
+	return message + description + formattedConditionResults + formattedErrors
 }
 
 // GetDefaultAlert returns the provider's default alert configuration

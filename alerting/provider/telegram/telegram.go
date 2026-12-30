@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+	"strings"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -107,7 +109,7 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	request.Header.Set("Content-Type", "application/json")
 	response, err := client.GetHTTPClient(cfg.ClientConfig).Do(request)
 	if err != nil {
-		return err
+		return redactTokenFromError(err, cfg.Token)
 	}
 	defer response.Body.Close()
 	if response.StatusCode > 399 {
@@ -116,6 +118,24 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	}
 	return err
 }
+
+// redactTokenFromError replaces the bot token in a *url.Error's URL (and its
+// message string) so the token is never exposed in log output.
+func redactTokenFromError(err error, token string) error {
+	if token == "" {
+		return err
+	}
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		urlErr.URL = strings.ReplaceAll(urlErr.URL, token, "<redacted>")
+		return urlErr
+	}
+	return err
+}
+
+// maxErrorsLength is the maximum length in bytes of the errors in a message, which keeps the message
+// well below Telegram's limit of 4096 characters
+const maxErrorsLength = 1500
 
 type Body struct {
 	ChatID    string `json:"chat_id"`
@@ -145,6 +165,12 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 			formattedConditionResults += fmt.Sprintf("%s - `%s`\n", prefix, conditionResult.Condition)
 		}
 	}
+	if !resolved && len(result.Errors) > 0 {
+		if len(formattedConditionResults) == 0 {
+			formattedConditionResults = "\n"
+		}
+		formattedConditionResults += "*Errors*\n```\n" + formatErrors(result.Errors) + "\n```\n"
+	}
 	var text string
 	if len(alert.GetDescription()) > 0 {
 		text = fmt.Sprintf("⛑ *Gatus* \n%s \n*Description* \n%s  \n%s", message, alert.GetDescription(), formattedConditionResults)
@@ -158,6 +184,20 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 		TopicID:   cfg.TopicID,
 	})
 	return bodyAsJSON
+}
+
+// formatErrors joins the errors into text that is safe to put in a pre block.
+//
+// The provider always sends parse_mode MARKDOWN (Telegram's legacy Markdown). Inside a pre block,
+// characters such as _, * and [ are literal and only a backtick can end the block. Legacy Markdown has
+// no way to escape a backtick there, so every backtick is replaced with a single quote.
+func formatErrors(errs []string) string {
+	formattedErrors := strings.ReplaceAll(strings.Join(errs, "\n"), "`", "'")
+	if len(formattedErrors) > maxErrorsLength {
+		// The cut may split a multi-byte character, ToValidUTF8 drops the incomplete rest
+		formattedErrors = strings.ToValidUTF8(formattedErrors[:maxErrorsLength], "") + "…"
+	}
+	return formattedErrors
 }
 
 // GetDefaultAlert returns the provider's default alert configuration

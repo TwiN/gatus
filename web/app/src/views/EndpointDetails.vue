@@ -95,7 +95,7 @@
                   class="border-0 shadow-none bg-transparent p-0"
                 />
                 <div v-if="endpointStatus && endpointStatus.key" class="pt-4 border-t">
-                  <Pagination @page="changePage" :numberOfResultsPerPage="resultPageSize" :currentPageProp="currentPage" />
+                  <Pagination @page="changePage" :numberOfResultsPerPage="resultPageSize" :currentPageProp="currentPage" :lastPage="lastPage" />
                 </div>
               </div>
             </CardContent>
@@ -223,6 +223,7 @@ const currentStatus = ref(null) // For current/latest status (always page 1)
 const events = ref([])
 const currentPage = ref(1)
 const resultPageSize = 50
+const lastPage = ref(null) // Set once a page returns fewer results than the page size, since older pages would be empty
 const showResponseTimeChartAndBadges = ref(false)
 const showAverageResponseTime = ref(localStorage.getItem('gatus:show-average-response-time') !== 'false')
 const selectedChartDuration = ref('24h')
@@ -314,6 +315,12 @@ const fetchData = async () => {
     if (response.status === 200) {
       const data = await response.json()
       endpointStatus.value = data
+      if ((data.results?.length || 0) < resultPageSize) {
+        lastPage.value = currentPage.value
+      } else if (lastPage.value && currentPage.value >= lastPage.value) {
+        // The page that used to be the last one is now full, so older pages may exist again
+        lastPage.value = null
+      }
       
       // Always update currentStatus when on page 1 (including when returning to it)
       if (currentPage.value === 1) {
