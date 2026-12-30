@@ -97,11 +97,11 @@
 
       <!-- Footer -->
       <footer class="border-t mt-auto">
-        <div class="container mx-auto px-4 py-6 max-w-7xl">
-          <div class="flex flex-col items-center gap-4">
-            <div class="text-sm text-muted-foreground text-center">
-              Powered by <a href="https://gatus.io" target="_blank" class="font-medium text-emerald-800 hover:text-emerald-600">Gatus</a>
-            </div>
+        <div class="container mx-auto px-4 py-4 max-w-7xl grid grid-cols-[1fr_auto_1fr] items-center">
+          <div class="col-start-2 text-sm text-muted-foreground text-center">
+            Powered by <a href="https://gatus.io" target="_blank" class="font-medium text-emerald-800 hover:text-emerald-600">Gatus</a>
+          </div>
+          <div class="col-start-3 justify-self-end">
             <Social />
           </div>
         </div>
