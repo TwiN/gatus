@@ -1,6 +1,8 @@
 package security
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +10,8 @@ import (
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"github.com/go-jose/go-jose/v4"
+	"github.com/go-jose/go-jose/v4/jwt"
 )
 
 func TestOIDCConfig_ValidateAndSetDefaults(t *testing.T) {
@@ -29,40 +33,178 @@ func TestOIDCConfig_ValidateAndSetDefaults(t *testing.T) {
 }
 
 func TestOIDCConfig_callbackHandler(t *testing.T) {
+	const (
+		callbackPath = "/authorization-code/callback"
+		clientID     = "client-id"
+		subject      = "user-123"
+		employeeID   = "employee-12345"
+		state        = "test-state"
+		nonce        = "test-nonce"
+		code         = "test-code"
+		accessDenied = "/?error=access_denied"
+	)
+	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := jose.NewSigner(jose.SigningKey{Algorithm: jose.EdDSA, Key: privateKey}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	provider := httptest.NewServer(mux)
+	t.Cleanup(provider.Close)
+	now := time.Now()
+	idToken, err := jwt.Signed(signer).Claims(jwt.Claims{
+		Issuer:   provider.URL,
+		Subject:  subject,
+		Audience: jwt.Audience{clientID},
+		IssuedAt: jwt.NewNumericDate(now),
+		Expiry:   jwt.NewNumericDate(now.Add(time.Hour)),
+	}).Claims(map[string]any{"nonce": nonce, "employee_id": employeeID}).Serialize()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("GET /.well-known/openid-configuration", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]any{
+			"issuer":                                provider.URL,
+			"authorization_endpoint":                provider.URL + "/authorize",
+			"token_endpoint":                        provider.URL + "/token",
+			"jwks_uri":                              provider.URL + "/jwks",
+			"id_token_signing_alg_values_supported": []string{string(jose.EdDSA)},
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("GET /jwks", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(jose.JSONWebKeySet{
+			Keys: []jose.JSONWebKey{{Key: publicKey, Algorithm: string(jose.EdDSA), Use: "sig"}},
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+	mux.HandleFunc("POST /token", func(w http.ResponseWriter, r *http.Request) {
+		if r.FormValue("code") != code {
+			http.Error(w, "invalid authorization code", http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if err := json.NewEncoder(w).Encode(map[string]string{
+			"access_token": "test-access-token",
+			"token_type":   "Bearer",
+			"id_token":     idToken,
+		}); err != nil {
+			t.Error(err)
+		}
+	})
+
 	c := &OIDCConfig{
-		IssuerURL:       "https://sso.gatus.io/",
-		RedirectURL:     "http://localhost:80/authorization-code/callback",
-		ClientID:        "client-id",
-		ClientSecret:    "client-secret",
-		Scopes:          []string{"openid"},
-		AllowedSubjects: []string{"user1@example.com"},
+		IssuerURL:    provider.URL,
+		RedirectURL:  "http://localhost" + callbackPath,
+		ClientID:     clientID,
+		ClientSecret: "client-secret",
+		Scopes:       []string{"openid"},
+		SessionTTL:   DefaultOIDCSessionTTL,
 	}
 	if err := c.initialize(); err != nil {
 		t.Fatal("expected no error, but got", err)
 	}
-	// Try with no state cookie
-	request, _ := http.NewRequest("GET", "/authorization-code/callback", nil)
-	responseRecorder := httptest.NewRecorder()
-	c.callbackHandler(responseRecorder, request)
-	if responseRecorder.Code != http.StatusBadRequest {
-		t.Error("expected code to be 400, but was", responseRecorder.Code)
+	tests := []struct {
+		name            string
+		stateCookie     string
+		code            string
+		claimToCheck    string
+		allowedSubjects []string
+		wantStatus      int
+		wantLocation    string
+		wantSession     bool
+	}{
+		{
+			name:       "missing state cookie",
+			wantStatus: http.StatusBadRequest,
+		},
+		{
+			name:        "mismatched state",
+			stateCookie: "other-state",
+			wantStatus:  http.StatusBadRequest,
+		},
+		{
+			name:        "failed token exchange",
+			stateCookie: state,
+			wantStatus:  http.StatusInternalServerError,
+		},
+		{
+			name:            "matching custom claim creates a session",
+			stateCookie:     state,
+			code:            code,
+			claimToCheck:    "employee_id",
+			allowedSubjects: []string{employeeID},
+			wantStatus:      http.StatusFound,
+			wantLocation:    "/",
+			wantSession:     true,
+		},
+		{
+			name:            "nonmatching custom claim is denied even when sub matches",
+			stateCookie:     state,
+			code:            code,
+			claimToCheck:    "employee_id",
+			allowedSubjects: []string{subject},
+			wantStatus:      http.StatusFound,
+			wantLocation:    accessDenied,
+		},
+		{
+			name:            "missing custom claim is denied even when sub matches",
+			stateCookie:     state,
+			code:            code,
+			claimToCheck:    "missing_claim",
+			allowedSubjects: []string{subject},
+			wantStatus:      http.StatusFound,
+			wantLocation:    accessDenied,
+		},
+		{
+			name:         "missing custom claim is ignored without an allowlist",
+			stateCookie:  state,
+			code:         code,
+			claimToCheck: "missing_claim",
+			wantStatus:   http.StatusFound,
+			wantLocation: "/",
+			wantSession:  true,
+		},
 	}
-	// Try with state cookie
-	request, _ = http.NewRequest("GET", "/authorization-code/callback", nil)
-	request.AddCookie(&http.Cookie{Name: cookieNameState, Value: "fake-state"})
-	responseRecorder = httptest.NewRecorder()
-	c.callbackHandler(responseRecorder, request)
-	if responseRecorder.Code != http.StatusBadRequest {
-		t.Error("expected code to be 400, but was", responseRecorder.Code)
-	}
-	// Try with state cookie and state query parameter
-	request, _ = http.NewRequest("GET", "/authorization-code/callback?state=fake-state", nil)
-	request.AddCookie(&http.Cookie{Name: cookieNameState, Value: "fake-state"})
-	responseRecorder = httptest.NewRecorder()
-	c.callbackHandler(responseRecorder, request)
-	// Exchange should fail, so 500.
-	if responseRecorder.Code != http.StatusInternalServerError {
-		t.Error("expected code to be 500, but was", responseRecorder.Code)
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c.ClaimToCheck = tt.claimToCheck
+			c.AllowedSubjects = tt.allowedSubjects
+			request := httptest.NewRequest(http.MethodGet, callbackPath+"?state="+state+"&code="+tt.code, nil)
+			if tt.stateCookie != "" {
+				request.AddCookie(&http.Cookie{Name: cookieNameState, Value: tt.stateCookie})
+			}
+			request.AddCookie(&http.Cookie{Name: cookieNameNonce, Value: nonce})
+			recorder := httptest.NewRecorder()
+			c.callbackHandler(recorder, request)
+			response := recorder.Result()
+			defer response.Body.Close()
+			if response.StatusCode != tt.wantStatus {
+				t.Fatalf("callback status = %d, want %d; body: %s", response.StatusCode, tt.wantStatus, recorder.Body)
+			}
+			if location := response.Header.Get("Location"); location != tt.wantLocation {
+				t.Errorf("Location = %q, want %q", location, tt.wantLocation)
+			}
+			hasSessionCookie := false
+			for _, cookie := range response.Cookies() {
+				if cookie.Name == cookieNameSession {
+					hasSessionCookie = true
+					if sessionSubject, ok := sessions.Get(cookie.Value); !ok || sessionSubject != subject {
+						t.Errorf("session subject = %q, want %q", sessionSubject, subject)
+					}
+				}
+			}
+			if hasSessionCookie != tt.wantSession {
+				t.Errorf("session cookie present = %t, want %t", hasSessionCookie, tt.wantSession)
+			}
+		})
 	}
 }
 
