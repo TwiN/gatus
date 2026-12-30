@@ -32,6 +32,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/matrix"
 	"github.com/TwiN/gatus/v5/alerting/provider/mattermost"
 	"github.com/TwiN/gatus/v5/alerting/provider/messagebird"
+	"github.com/TwiN/gatus/v5/alerting/provider/mezon"
 	"github.com/TwiN/gatus/v5/alerting/provider/newrelic"
 	"github.com/TwiN/gatus/v5/alerting/provider/ntfy"
 	"github.com/TwiN/gatus/v5/alerting/provider/opsgenie"
@@ -2028,6 +2029,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		Matrix:                &matrix.AlertProvider{},
 		Mattermost:            &mattermost.AlertProvider{},
 		Messagebird:           &messagebird.AlertProvider{},
+		Mezon:                 &mezon.AlertProvider{},
 		NewRelic:              &newrelic.AlertProvider{},
 		Ntfy:                  &ntfy.AlertProvider{},
 		Opsgenie:              &opsgenie.AlertProvider{},
@@ -2075,6 +2077,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		{alertType: alert.TypeMatrix, expected: alertingConfig.Matrix},
 		{alertType: alert.TypeMattermost, expected: alertingConfig.Mattermost},
 		{alertType: alert.TypeMessagebird, expected: alertingConfig.Messagebird},
+		{alertType: alert.TypeMezon, expected: alertingConfig.Mezon},
 		{alertType: alert.TypeNewRelic, expected: alertingConfig.NewRelic},
 		{alertType: alert.TypeNtfy, expected: alertingConfig.Ntfy},
 		{alertType: alert.TypeOpsgenie, expected: alertingConfig.Opsgenie},

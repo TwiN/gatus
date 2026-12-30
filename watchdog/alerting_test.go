@@ -17,6 +17,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/matrix"
 	"github.com/TwiN/gatus/v5/alerting/provider/mattermost"
 	"github.com/TwiN/gatus/v5/alerting/provider/messagebird"
+	"github.com/TwiN/gatus/v5/alerting/provider/mezon"
 	"github.com/TwiN/gatus/v5/alerting/provider/newrelic"
 	"github.com/TwiN/gatus/v5/alerting/provider/pagerduty"
 	"github.com/TwiN/gatus/v5/alerting/provider/plivo"
@@ -357,6 +358,17 @@ func TestHandleAlertingWithProviderThatReturnsAnError(t *testing.T) {
 						AccessKey:  "1",
 						Originator: "2",
 						Recipients: "3",
+					},
+				},
+			},
+		},
+		{
+			Name:      "mezon",
+			AlertType: alert.TypeMezon,
+			AlertingConfig: &alerting.Config{
+				Mezon: &mezon.AlertProvider{
+					DefaultConfig: mezon.Config{
+						WebhookURL: "https://example.com",
 					},
 				},
 			},

@@ -75,6 +75,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring Matrix alerts](#configuring-matrix-alerts)
     - [Configuring Mattermost alerts](#configuring-mattermost-alerts)
     - [Configuring Messagebird alerts](#configuring-messagebird-alerts)
+    - [Configuring Mezon alerts](#configuring-mezon-alerts)
     - [Configuring n8n alerts](#configuring-n8n-alerts)
     - [Configuring New Relic alerts](#configuring-new-relic-alerts)
     - [Configuring Ntfy alerts](#configuring-ntfy-alerts)
@@ -869,6 +870,7 @@ endpoints:
 | `alerting.matrix`          | Configuration for alerts of type `matrix`. <br />See [Configuring Matrix alerts](#configuring-matrix-alerts).                           | `{}`    |
 | `alerting.mattermost`      | Configuration for alerts of type `mattermost`. <br />See [Configuring Mattermost alerts](#configuring-mattermost-alerts).               | `{}`    |
 | `alerting.messagebird`     | Configuration for alerts of type `messagebird`. <br />See [Configuring Messagebird alerts](#configuring-messagebird-alerts).            | `{}`    |
+| `alerting.mezon`           | Configuration for alerts of type `mezon`. <br />See [Configuring Mezon alerts](#configuring-mezon-alerts).                              | `{}`    |
 | `alerting.n8n`             | Configuration for alerts of type `n8n`. <br />See [Configuring n8n alerts](#configuring-n8n-alerts).                                    | `{}`    |
 | `alerting.newrelic`        | Configuration for alerts of type `newrelic`. <br />See [Configuring New Relic alerts](#configuring-new-relic-alerts).                   | `{}`    |
 | `alerting.ntfy`            | Configuration for alerts of type `ntfy`. <br />See [Configuring Ntfy alerts](#configuring-ntfy-alerts).                                 | `{}`    |
@@ -1755,6 +1757,40 @@ endpoints:
       - "[RESPONSE_TIME] < 300"
     alerts:
       - type: messagebird
+        failure-threshold: 3
+        send-on-resolved: true
+        description: "healthcheck failed"
+```
+
+
+#### Configuring Mezon alerts
+
+| Parameter                         | Description                                                                                 | Default       |
+|:----------------------------------|:--------------------------------------------------------------------------------------------|:--------------|
+| `alerting.mezon`                  | Configuration for alerts of type `mezon`                                                    | `{}`          |
+| `alerting.mezon.webhook-url`      | Mezon channel webhook URL                                                                   | Required `""` |
+| `alerting.mezon.title`            | Title shown on the bold first line of the message                                           | `"Gatus"`     |
+| `alerting.mezon.default-alert`    | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert). | N/A           |
+| `alerting.mezon.overrides`        | List of overrides that may be prioritized over the default configuration                    | `[]`          |
+| `alerting.mezon.overrides[].group`| Endpoint group for which the configuration will be overridden by this configuration         | `""`          |
+| `alerting.mezon.overrides[].*`    | See `alerting.mezon.*` parameters                                                           | `{}`          |
+
+```yaml
+alerting:
+  mezon:
+    webhook-url: "https://webhook.mezon.ai/webhooks/YOUR_CHANNEL_ID/YOUR_WEBHOOK_TOKEN"
+    title: "Gatus"
+
+endpoints:
+  - name: website
+    url: "https://twin.sh/health"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+      - "[BODY].status == UP"
+      - "[RESPONSE_TIME] < 300"
+    alerts:
+      - type: mezon
         failure-threshold: 3
         send-on-resolved: true
         description: "healthcheck failed"
