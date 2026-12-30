@@ -13,6 +13,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/smtp"
 	"os"
 	"runtime"
@@ -432,9 +433,25 @@ func ExecuteSSHCommand(sshClient *ssh.Client, body string, config *Config) (bool
 //
 // Note that this function takes at least 100ms, even if the address is 127.0.0.1
 func Ping(address string, config *Config) (bool, time.Duration) {
+	timeout := config.Timeout
+	if config.HasCustomDNSResolver() {
+		// IP literals (including scoped IPv6 addresses) need no DNS lookup.
+		if _, err := netip.ParseAddr(address); err != nil {
+			start := time.Now()
+			resolved, err := resolvePingAddress(address, config)
+			if err != nil {
+				return false, 0
+			}
+			timeout -= time.Since(start)
+			if timeout <= 0 {
+				return false, 0
+			}
+			address = resolved.String()
+		}
+	}
 	pinger := ping.New(address)
 	pinger.Count = 1
-	pinger.Timeout = config.Timeout
+	pinger.Timeout = timeout
 	pinger.SetPrivileged(ShouldRunPingerAsPrivileged())
 	pinger.SetNetwork(config.Network)
 	err := pinger.Run()
@@ -449,6 +466,36 @@ func Ping(address string, config *Config) (bool, time.Duration) {
 		return true, pinger.Statistics().MaxRtt
 	}
 	return true, 0
+}
+
+// resolvePingAddress resolves a hostname through the configured DNS server,
+// using the same address family selection as the ICMP client.
+func resolvePingAddress(address string, config *Config) (net.IP, error) {
+	dnsResolver, err := config.parseDNSResolver()
+	if err != nil {
+		return nil, err
+	}
+	resolver := &net.Resolver{
+		PreferGo: true,
+		Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			dialer := &net.Dialer{}
+			return dialer.DialContext(ctx, dnsResolver.Protocol, net.JoinHostPort(dnsResolver.Host, dnsResolver.Port))
+		},
+	}
+	network := config.Network
+	if network != "ip4" && network != "ip6" {
+		network = "ip"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), config.Timeout)
+	defer cancel()
+	ips, err := resolver.LookupIP(ctx, network, address)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no addresses found for %s", address)
+	}
+	return ips[0], nil
 }
 
 // ShouldRunPingerAsPrivileged will determine whether or not to run pinger in privileged mode.
