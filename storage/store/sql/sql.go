@@ -2,6 +2,7 @@ package sql
 
 import (
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strconv"
@@ -362,7 +363,7 @@ func (s *Store) InsertEndpointResult(ep *endpoint.Endpoint, result *endpoint.Res
 		}
 	}
 	if s.writeThroughCache != nil {
-		cacheKeysToRefresh := s.writeThroughCache.GetKeysByPattern(ep.Key()+"*", 0)
+		cacheKeysToRefresh := s.writeThroughCache.GetKeysByPattern(endpointCacheKeyPrefix(ep.Key())+"*", 0)
 		for _, cacheKey := range cacheKeysToRefresh {
 			s.writeThroughCache.Delete(cacheKey)
 			endpointKey, params, err := extractKeyAndParamsFromCacheKey(cacheKey)
@@ -1138,17 +1139,27 @@ func (s *Store) mergeHourlyUptimeEntriesOlderThanMergeThresholdIntoDailyUptimeEn
 	return nil
 }
 
+// endpointCacheKeyPrefix encodes endpoint keys as literal hex so the cache's
+// glob matcher cannot interpret user-provided names as patterns. The delimiter
+// after the encoded key also prevents matching other endpoints sharing a prefix.
+func endpointCacheKeyPrefix(endpointKey string) string {
+	return hex.EncodeToString([]byte(endpointKey)) + "-"
+}
+
 func generateCacheKey(endpointKey string, p *paging.EndpointStatusParams) string {
-	return fmt.Sprintf("%s-%d-%d-%d-%d", endpointKey, p.EventsPage, p.EventsPageSize, p.ResultsPage, p.ResultsPageSize)
+	return fmt.Sprintf("%s%d-%d-%d-%d", endpointCacheKeyPrefix(endpointKey), p.EventsPage, p.EventsPageSize, p.ResultsPage, p.ResultsPageSize)
 }
 
 func extractKeyAndParamsFromCacheKey(cacheKey string) (string, *paging.EndpointStatusParams, error) {
 	parts := strings.Split(cacheKey, "-")
-	if len(parts) < 5 {
+	if len(parts) != 5 {
 		return "", nil, fmt.Errorf("invalid cache key: %s", cacheKey)
 	}
+	endpointKey, err := hex.DecodeString(parts[0])
+	if err != nil {
+		return "", nil, fmt.Errorf("invalid cache key: %w", err)
+	}
 	params := &paging.EndpointStatusParams{}
-	var err error
 	if params.EventsPage, err = strconv.Atoi(parts[len(parts)-4]); err != nil {
 		return "", nil, fmt.Errorf("invalid cache key: %w", err)
 	}
@@ -1161,7 +1172,7 @@ func extractKeyAndParamsFromCacheKey(cacheKey string) (string, *paging.EndpointS
 	if params.ResultsPageSize, err = strconv.Atoi(parts[len(parts)-1]); err != nil {
 		return "", nil, fmt.Errorf("invalid cache key: %w", err)
 	}
-	return strings.Join(parts[:len(parts)-4], "-"), params, nil
+	return string(endpointKey), params, nil
 }
 
 // GetAllSuiteStatuses returns all monitored suite statuses

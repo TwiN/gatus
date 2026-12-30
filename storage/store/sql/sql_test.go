@@ -326,6 +326,104 @@ func TestStore_InsertWithCaching(t *testing.T) {
 	}
 }
 
+// Endpoint keys are data, not glob patterns. A write must refresh only the
+// target endpoint's cached pages, even when hundreds of keys share its prefix.
+func TestStore_RefreshCacheOnlyForWrittenEndpoint(t *testing.T) {
+	store, err := NewStore("sqlite", t.TempDir()+"/refresh.db", true, storage.DefaultMaximumNumberOfResults, storage.DefaultMaximumNumberOfEvents)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const endpoints = 500
+	primary := testEndpoint
+	primary.Name = "api"
+	others := make([]endpoint.Endpoint, endpoints-1)
+	if err := store.InsertEndpointResult(&primary, &testSuccessfulResult); err != nil {
+		t.Fatal(err)
+	}
+	for i := range others {
+		others[i] = testEndpoint
+		others[i].Name = fmt.Sprintf("api-%03d", i)
+		if err := store.InsertEndpointResult(&others[i], &testSuccessfulResult); err != nil {
+			t.Fatal(err)
+		}
+	}
+	params := []*paging.EndpointStatusParams{
+		paging.NewEndpointStatusParams().WithResults(1, 20),
+		paging.NewEndpointStatusParams().WithResults(1, 10),
+	}
+	for _, p := range params {
+		if _, err := store.GetEndpointStatusByKey(primary.Key(), p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := make(map[string]interface{}, len(others)*len(params))
+	for _, ep := range others {
+		for _, p := range params {
+			status, err := store.GetEndpointStatusByKey(ep.Key(), p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before[generateCacheKey(ep.Key(), p)] = status
+		}
+	}
+	if err := store.InsertEndpointResult(&primary, &testUnsuccessfulResult); err != nil {
+		t.Fatal(err)
+	}
+	refreshed := 0
+	for key, previous := range before {
+		current, exists := store.writeThroughCache.Get(key)
+		if !exists || current != previous {
+			refreshed++
+		}
+	}
+	if refreshed != 0 {
+		t.Errorf("refreshed %d/%d unrelated cached pages", refreshed, len(before))
+	} else {
+		t.Logf("refreshed 0/%d unrelated cached pages", len(before))
+	}
+	for _, p := range params {
+		status, err := store.GetEndpointStatusByKey(primary.Key(), p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(status.Results) != 2 || status.Results[1].Success {
+			t.Fatalf("target cached page did not reflect its new result: %+v", status.Results)
+		}
+	}
+}
+
+func TestStore_RefreshCacheWithGlobCharactersInEndpoint(t *testing.T) {
+	for _, name := range []string{"api[blue]", "api[", "api?", "api*", "api-大阪"} {
+		t.Run(name, func(t *testing.T) {
+			store, err := NewStore("sqlite", t.TempDir()+"/refresh.db", true, storage.DefaultMaximumNumberOfResults, storage.DefaultMaximumNumberOfEvents)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			ep := testEndpoint
+			ep.Name = name
+			params := paging.NewEndpointStatusParams().WithResults(1, 20)
+			if err := store.InsertEndpointResult(&ep, &testSuccessfulResult); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.GetEndpointStatusByKey(ep.Key(), params); err != nil {
+				t.Fatal(err)
+			}
+			if err := store.InsertEndpointResult(&ep, &testUnsuccessfulResult); err != nil {
+				t.Fatal(err)
+			}
+			status, err := store.GetEndpointStatusByKey(ep.Key(), params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(status.Results) != 2 || status.Results[1].Success {
+				t.Errorf("stale cached page for literal key %q: got %d results", ep.Key(), len(status.Results))
+			}
+		})
+	}
+}
+
 func TestStore_Persistence(t *testing.T) {
 	path := t.TempDir() + "/TestStore_Persistence.db"
 	store, _ := NewStore("sqlite", path, false, storage.DefaultMaximumNumberOfResults, storage.DefaultMaximumNumberOfEvents)
@@ -651,35 +749,39 @@ func TestCacheKey(t *testing.T) {
 		{
 			endpointKey:      "simple",
 			params:           paging.EndpointStatusParams{EventsPage: 1, EventsPageSize: 2, ResultsPage: 3, ResultsPageSize: 4},
-			expectedCacheKey: "simple-1-2-3-4",
+			expectedCacheKey: "73696d706c65-1-2-3-4",
 			wantErr:          false,
 		},
 		{
 			endpointKey:      "with-hyphen",
 			params:           paging.EndpointStatusParams{EventsPage: 0, EventsPageSize: 0, ResultsPage: 1, ResultsPageSize: 20},
-			expectedCacheKey: "with-hyphen-0-0-1-20",
+			expectedCacheKey: "776974682d68797068656e-0-0-1-20",
 			wantErr:          false,
 		},
 		{
 			endpointKey:      "with-multiple-hyphens",
 			params:           paging.EndpointStatusParams{EventsPage: 0, EventsPageSize: 0, ResultsPage: 2, ResultsPageSize: 20},
-			expectedCacheKey: "with-multiple-hyphens-0-0-2-20",
+			expectedCacheKey: "776974682d6d756c7469706c652d68797068656e73-0-0-2-20",
 			wantErr:          false,
 		},
 		{
-			overrideCacheKey: "invalid-a-2-3-4",
+			overrideCacheKey: "696e76616c6964-a-2-3-4",
 			wantErr:          true,
 		},
 		{
-			overrideCacheKey: "invalid-1-a-3-4",
+			overrideCacheKey: "696e76616c6964-1-a-3-4",
 			wantErr:          true,
 		},
 		{
-			overrideCacheKey: "invalid-1-2-a-4",
+			overrideCacheKey: "696e76616c6964-1-2-a-4",
 			wantErr:          true,
 		},
 		{
-			overrideCacheKey: "invalid-1-2-3-a",
+			overrideCacheKey: "696e76616c6964-1-2-3-a",
+			wantErr:          true,
+		},
+		{
+			overrideCacheKey: "nothex-1-2-3-4",
 			wantErr:          true,
 		},
 		{
