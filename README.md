@@ -1928,6 +1928,7 @@ alerting:
 |:---------------------------------------|:-------------------------------------------------------------------------------------------|:--------|
 | `alerting.pagerduty`                   | Configuration for alerts of type `pagerduty`                                               | `{}`    |
 | `alerting.pagerduty.integration-key`   | PagerDuty Events API v2 integration key                                                    | `""`    |
+| `alerting.pagerduty.severity`          | Event severity. Accepted values are `critical`, `error`, `warning`, and `info`.               | `"critical"` |
 | `alerting.pagerduty.default-alert`     | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert) | N/A     |
 | `alerting.pagerduty.overrides`         | List of overrides that may be prioritized over the default configuration                   | `[]`    |
 | `alerting.pagerduty.overrides[].group` | Endpoint group for which the configuration will be overridden by this configuration        | `""`    |
@@ -1938,19 +1939,19 @@ of type `pagerduty`, because unlike other alerts, the operation resulting from s
 parameter to `true` will not create another incident but mark the incident as resolved on
 PagerDuty instead.
 
-Behavior:
-- By default, `alerting.pagerduty.integration-key` is used as the integration key
-- If the endpoint being evaluated belongs to a group (`endpoints[].group`) matching the value of `alerting.pagerduty.overrides[].group`, the provider will use that override's integration key instead of `alerting.pagerduty.integration-key`'s
+Gatus selects `integration-key` and `severity` independently. For each field, it uses the first
+value set in the alert's `provider-override`, the matching group in `alerting.pagerduty.overrides`,
+or `alerting.pagerduty`, in that order. If no level sets `severity`, Gatus sends `critical`.
 
 ```yaml
 alerting:
   pagerduty:
     integration-key: "********************************"
-    # You can also add group-specific integration keys, which will
-    # override the integration key above for the specified groups
+    severity: warning
     overrides:
       - group: "core"
         integration-key: "********************************"
+        severity: critical
 
 endpoints:
   - name: website

@@ -21,23 +21,44 @@ const (
 
 var (
 	ErrIntegrationKeyNotSet   = errors.New("integration-key must have exactly 32 characters")
+	ErrInvalidSeverity        = errors.New("severity must be one of critical, error, warning, info")
 	ErrDuplicateGroupOverride = errors.New("duplicate group override")
 )
 
 type Config struct {
-	IntegrationKey string `yaml:"integration-key"`
+	IntegrationKey string  `yaml:"integration-key"`
+	Severity       *string `yaml:"severity,omitempty"`
 }
 
 func (cfg *Config) Validate() error {
 	if len(cfg.IntegrationKey) != 32 {
 		return ErrIntegrationKeyNotSet
 	}
-	return nil
+	return cfg.validateSeverity()
+}
+
+func (cfg *Config) severity() string {
+	if cfg.Severity == nil {
+		return "critical"
+	}
+	return *cfg.Severity
+}
+
+func (cfg *Config) validateSeverity() error {
+	switch cfg.severity() {
+	case "critical", "error", "warning", "info":
+		return nil
+	default:
+		return ErrInvalidSeverity
+	}
 }
 
 func (cfg *Config) Merge(override *Config) {
 	if len(override.IntegrationKey) > 0 {
 		cfg.IntegrationKey = override.IntegrationKey
+	}
+	if override.Severity != nil {
+		cfg.Severity = override.Severity
 	}
 }
 
@@ -65,6 +86,9 @@ func (provider *AlertProvider) Validate() error {
 		for _, override := range provider.Overrides {
 			if isAlreadyRegistered := registeredGroups[override.Group]; isAlreadyRegistered || override.Group == "" {
 				return ErrDuplicateGroupOverride
+			}
+			if err := override.validateSeverity(); err != nil {
+				return err
 			}
 			registeredGroups[override.Group] = true
 		}
@@ -146,7 +170,7 @@ func (provider *AlertProvider) buildRequestBody(cfg *Config, ep *endpoint.Endpoi
 		Payload: Payload{
 			Summary:  message,
 			Source:   "Gatus",
-			Severity: "critical",
+			Severity: cfg.severity(),
 		},
 	})
 	return body

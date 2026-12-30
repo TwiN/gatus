@@ -9,6 +9,7 @@ import (
 	"github.com/TwiN/gatus/v5/client"
 	"github.com/TwiN/gatus/v5/config/endpoint"
 	"github.com/TwiN/gatus/v5/test"
+	"gopkg.in/yaml.v3"
 )
 
 func TestAlertProvider_Validate(t *testing.T) {
@@ -159,6 +160,102 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 			out := make(map[string]interface{})
 			if err := json.Unmarshal(body, &out); err != nil {
 				t.Error("expected body to be valid JSON, got error:", err.Error())
+			}
+		})
+	}
+}
+
+func TestAlertProvider_Severity(t *testing.T) {
+	t.Parallel()
+	var provider AlertProvider
+	if err := yaml.Unmarshal([]byte(`
+integration-key: "00000000000000000000000000000000"
+severity: warning
+`), &provider); err != nil {
+		t.Fatal(err)
+	}
+	if err := provider.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	a := &alert.Alert{}
+	cfg, err := provider.GetConfig("", a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := provider.buildRequestBody(cfg, &endpoint.Endpoint{Name: "website"}, a, &endpoint.Result{}, false)
+	var body Body
+	if err := json.Unmarshal(data, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Payload.Severity != "warning" {
+		t.Errorf("payload.severity: expected warning, got %s", body.Payload.Severity)
+	}
+}
+
+func TestAlertProvider_SeverityOverrides(t *testing.T) {
+	t.Parallel()
+	const defaultKey = "00000000000000000000000000000001"
+	const otherKey = "00000000000000000000000000000002"
+	provider := AlertProvider{
+		DefaultConfig: Config{IntegrationKey: defaultKey, Severity: new("error")},
+		Overrides: []Override{
+			{Group: "core", Config: Config{Severity: new("info")}},
+			{Group: "other", Config: Config{IntegrationKey: otherKey}},
+		},
+	}
+	if err := provider.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name         string
+		group        string
+		override     map[string]any
+		wantKey      string
+		wantSeverity string
+	}{
+		{"group severity", "core", nil, defaultKey, "info"},
+		{"alert overrides group", "core", map[string]any{"severity": "critical"}, defaultKey, "critical"},
+		{"alert key inherits group severity", "core", map[string]any{"integration-key": otherKey}, otherKey, "info"},
+		{"null inherits group severity", "core", map[string]any{"severity": nil}, defaultKey, "info"},
+		{"group key inherits severity", "other", nil, otherKey, "error"},
+		{"alert severity inherits group key", "other", map[string]any{"severity": "warning"}, otherKey, "warning"},
+		{"unmatched group keeps defaults", "unknown", nil, defaultKey, "error"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := &alert.Alert{ProviderOverride: tc.override, ResolveKey: "key"}
+			cfg, err := provider.GetConfig(tc.group, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			data := provider.buildRequestBody(cfg, &endpoint.Endpoint{Name: "website"}, a, &endpoint.Result{}, true)
+			var body Body
+			if err := json.Unmarshal(data, &body); err != nil {
+				t.Fatal(err)
+			}
+			if body.Payload.Severity != tc.wantSeverity || body.RoutingKey != tc.wantKey {
+				t.Errorf("expected severity %q and key %q, got %q and %q", tc.wantSeverity, tc.wantKey, body.Payload.Severity, body.RoutingKey)
+			}
+		})
+	}
+}
+
+func TestAlertProvider_InvalidSeverity(t *testing.T) {
+	t.Parallel()
+	const key = "00000000000000000000000000000000"
+	for _, severity := range []string{"urgent", "WARNING", "", " warning "} {
+		t.Run("severity="+severity, func(t *testing.T) {
+			provider := AlertProvider{DefaultConfig: Config{IntegrationKey: key, Severity: &severity}}
+			if err := provider.Validate(); err != ErrInvalidSeverity {
+				t.Errorf("default: expected invalid severity, got %v", err)
+			}
+			provider.DefaultConfig.Severity = nil
+			provider.Overrides = []Override{{Group: "unused", Config: Config{Severity: &severity}}}
+			if err := provider.Validate(); err != ErrInvalidSeverity {
+				t.Errorf("group: expected invalid severity, got %v", err)
+			}
+			a := &alert.Alert{ProviderOverride: map[string]any{"severity": severity}}
+			if err := provider.ValidateOverrides("core", a); err != ErrInvalidSeverity {
+				t.Errorf("alert: expected invalid severity, got %v", err)
 			}
 		})
 	}
