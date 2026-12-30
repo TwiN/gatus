@@ -2915,8 +2915,9 @@ security:
 | `security.oidc.redirect-url`     | Redirect URL. Must end with `/authorization-code/callback`     | Required `""` |
 | `security.oidc.client-id`        | Client id                                                      | Required `""` |
 | `security.oidc.client-secret`    | Client secret                                                  | Required `""` |
-| `security.oidc.scopes`           | Scopes to request. The only scope you need is `openid`.        | Required `[]` |
+| `security.oidc.scopes`           | Scopes to request. Include `openid`; your provider may require additional scopes for other claims. | Required `[]` |
 | `security.oidc.allowed-subjects` | List of subjects to allow. If empty, all subjects are allowed. | `[]`          |
+| `security.oidc.custom-claim-to-check` | ID token claim to match against `allowed-subjects`. Unset or `sub` uses case-insensitive subject matching. Other claims must be nonempty strings and match exactly. | `""` |
 | `security.oidc.session-ttl`      | Session time-to-live (e.g. `8h`, `1h30m`, `2h`).               | `8h`          |
 
 ```yaml
@@ -2928,10 +2929,21 @@ security:
     client-secret: "abcdefghijk"
     scopes: ["openid"]
     # You may optionally specify a list of allowed subjects. If this is not specified, all subjects will be allowed.
-    #allowed-subjects: ["johndoe@example.com"]
+    #allowed-subjects: ["user-123"]
     # You may optionally specify a session time-to-live. If this is not specified, defaults to 8 hours.
     #session-ttl: 8h
 ```
+
+To match on a different claim, configure it alongside `allowed-subjects`. For example, if your identity provider assigns each user a stable, unique `employee_id`:
+
+```yaml
+security:
+  oidc:
+    custom-claim-to-check: "employee_id"
+    allowed-subjects: ["employee-12345"]
+```
+
+Configure your provider to include the claim in the ID token. Use a provider-managed identifier that users cannot change, or keep the default `sub`. Gatus compares the configured claim value as a string; it does not check `email_verified` or enforce uniqueness for claims such as `email` and `preferred_username`.
 
 Confused? Read [Securing Gatus with OIDC using Auth0](https://twin.sh/articles/56/securing-gatus-with-oidc-using-auth0).
 

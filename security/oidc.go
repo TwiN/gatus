@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -24,9 +25,10 @@ type OIDCConfig struct {
 	RedirectURL     string        `yaml:"redirect-url"` // e.g. http://localhost:8080/authorization-code/callback
 	ClientID        string        `yaml:"client-id"`
 	ClientSecret    string        `yaml:"client-secret"`
-	Scopes          []string      `yaml:"scopes"`           // e.g. ["openid"]
-	AllowedSubjects []string      `yaml:"allowed-subjects"` // e.g. ["user1@example.com"]. If empty, all subjects are allowed
-	SessionTTL      time.Duration `yaml:"session-ttl"`      // e.g. 8h. Defaults to 8 hours
+	Scopes          []string      `yaml:"scopes"`                // e.g. ["openid"]
+	AllowedSubjects []string      `yaml:"allowed-subjects"`      // e.g. ["user1@example.com"]. If empty, all subjects are allowed
+	ClaimToCheck    string        `yaml:"custom-claim-to-check"` // e.g. email. If empty, subject is used
+	SessionTTL      time.Duration `yaml:"session-ttl"`           // e.g. 8h. Defaults to 8 hours
 
 	oauth2Config oauth2.Config
 	verifier     *oidc.IDTokenVerifier
@@ -148,16 +150,31 @@ func (c *OIDCConfig) callbackHandler(w http.ResponseWriter, r *http.Request) { /
 		http.Redirect(w, r, "/", http.StatusFound)
 		return
 	}
-	for _, subject := range c.AllowedSubjects {
-		if strings.ToLower(subject) == strings.ToLower(idToken.Subject) {
-			logr.Infof("[security.OIDCConfig.callbackHandler] Successfully authenticated allowed subject '%s'", idToken.Subject)
-			c.setSessionCookie(w, idToken)
-			http.Redirect(w, r, "/", http.StatusFound)
-			return
-		}
+	if c.isAuthorized(idToken.Subject, idToken.Claims) {
+		logr.Infof("[security.OIDCConfig.callbackHandler] Successfully authenticated allowed subject '%s'", idToken.Subject)
+		c.setSessionCookie(w, idToken)
+		http.Redirect(w, r, "/", http.StatusFound)
+		return
 	}
-	logr.Warnf("[security.OIDCConfig.callbackHandler] Subject '%s' is not in the list of allowed subjects", idToken.Subject)
+	logr.Warnf("[security.OIDCConfig.callbackHandler] Allowed subjects check failed for subject '%s'", idToken.Subject)
 	http.Redirect(w, r, "/?error=access_denied", http.StatusFound)
+}
+
+func (c *OIDCConfig) isAuthorized(subject string, decodeClaims func(any) error) bool {
+	if c.ClaimToCheck == "" || c.ClaimToCheck == "sub" {
+		subject = strings.ToLower(subject)
+		return slices.ContainsFunc(c.AllowedSubjects, func(allowedSubject string) bool {
+			return strings.ToLower(allowedSubject) == subject
+		})
+	}
+
+	var claims map[string]any
+	if err := decodeClaims(&claims); err != nil {
+		logr.Warnf("[security.OIDCConfig.isAuthorized] Failed to decode ID token claims: %v", err)
+		return false
+	}
+	claimValue, _ := claims[c.ClaimToCheck].(string)
+	return claimValue != "" && slices.Contains(c.AllowedSubjects, claimValue)
 }
 
 func (c *OIDCConfig) setSessionCookie(w http.ResponseWriter, idToken *oidc.IDToken) {
