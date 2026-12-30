@@ -16,20 +16,20 @@
     </div>
     <div class="flex flex-col sm:flex-row gap-3 sm:gap-4">
       <div class="flex items-center gap-2 flex-1 sm:flex-initial">
-        <label class="text-xs sm:text-sm font-medium text-muted-foreground whitespace-nowrap">Filter by:</label>
-        <Select 
-          v-model="filterBy" 
+        <label class="w-[70px] shrink-0 text-xs sm:w-auto sm:text-sm font-medium text-muted-foreground whitespace-nowrap">Filter by:</label>
+        <Select
+          v-model="filterBy"
           :options="filterOptions"
           placeholder="None"
           class="flex-1 sm:w-[140px] md:w-[160px]"
           @update:model-value="handleFilterChange"
         />
       </div>
-      
+
       <div class="flex items-center gap-2 flex-1 sm:flex-initial">
-        <label class="text-xs sm:text-sm font-medium text-muted-foreground whitespace-nowrap">Sort by:</label>
-        <Select 
-          v-model="sortBy" 
+        <label class="w-[70px] shrink-0 text-xs sm:w-auto sm:text-sm font-medium text-muted-foreground whitespace-nowrap">Sort by:</label>
+        <Select
+          v-model="sortBy"
           :options="sortOptions"
           placeholder="Name"
           class="flex-1 sm:w-[90px] md:w-[100px]"
@@ -68,11 +68,11 @@ const handleFilterChange = (value, store = true) => {
   filterBy.value = value
   if (store)
     localStorage.setItem('gatus:filter-by', value)
-  
+
   // Reset all filter states first
   emit('update:showOnlyFailing', false)
   emit('update:showRecentFailures', false)
-  
+
   // Apply the selected filter
   if (value === 'failing') {
     emit('update:showOnlyFailing', true)
@@ -88,7 +88,7 @@ const handleSortChange = (value, store = true) => {
 
   emit('update:sortBy', value)
   emit('update:groupByGroup', value === 'group')
-  
+
   // When switching to group view, initialize collapsed groups
   if (value === 'group') {
     emit('initializeCollapsedGroups')
