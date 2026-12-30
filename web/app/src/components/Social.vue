@@ -13,12 +13,7 @@
 
 <style scoped>
 #social {
-  position: fixed;
-  right: 5px;
-  bottom: 5px;
-  padding: 5px;
   margin: 0;
-  z-index: 100;
 }
 
 #social img {
