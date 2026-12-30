@@ -21,6 +21,7 @@ func isIgnorableTestError(err error) bool {
 	return strings.Contains(errStr, "user does not exist") ||
 		strings.Contains(errStr, "no such host") ||
 		strings.Contains(errStr, "invalid username, password or token") ||
+		strings.Contains(errStr, "unknown API error") ||
 		strings.Contains(errStr, "dial tcp")
 }
 
@@ -133,6 +134,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 		Provider     AlertProvider
 		Alert        alert.Alert
 		NoConditions bool
+		Errors       []string
 		ExpectedBody string
 	}{
 		{
@@ -157,6 +159,23 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 			Alert:        alert.Alert{Description: &firstDescription, FailureThreshold: 10},
 			ExpectedBody: "An alert for **endpoint-name** has been triggered due to having failed 10 time(s) in a row:\n> description-1",
 		},
+		{
+			Name:         "triggered-with-errors",
+			Endpoint:     endpoint.Endpoint{Name: "endpoint-name", URL: "https://example.org"},
+			Provider:     AlertProvider{},
+			Alert:        alert.Alert{Description: &firstDescription, FailureThreshold: 3},
+			Errors:       []string{"connection refused", "make: *** [build] Error 1\nsee above"},
+			ExpectedBody: "An alert for **endpoint-name** has been triggered due to having failed 3 time(s) in a row:\n> description-1\n\n## Condition results\n- :white_check_mark: - `[CONNECTED] == true`\n- :x: - `[STATUS] == 200`\n\n\n## Errors\n```\nconnection refused\n```\n```\nmake: *** [build] Error 1\nsee above\n```",
+		},
+		{
+			Name:         "triggered-with-errors-and-no-conditions",
+			NoConditions: true,
+			Endpoint:     endpoint.Endpoint{Name: "endpoint-name", URL: "https://example.org"},
+			Provider:     AlertProvider{},
+			Alert:        alert.Alert{Description: &firstDescription, FailureThreshold: 1},
+			Errors:       []string{"connection refused"},
+			ExpectedBody: "An alert for **endpoint-name** has been triggered due to having failed 1 time(s) in a row:\n> description-1\n\n## Errors\n```\nconnection refused\n```",
+		},
 	}
 	for _, scenario := range scenarios {
 		t.Run(scenario.Name, func(t *testing.T) {
@@ -170,7 +189,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 			body := scenario.Provider.buildIssueBody(
 				&scenario.Endpoint,
 				&scenario.Alert,
-				&endpoint.Result{ConditionResults: conditionResults},
+				&endpoint.Result{ConditionResults: conditionResults, Errors: scenario.Errors},
 			)
 			if strings.TrimSpace(body) != strings.TrimSpace(scenario.ExpectedBody) {
 				t.Errorf("expected:\n%s\ngot:\n%s", scenario.ExpectedBody, body)
