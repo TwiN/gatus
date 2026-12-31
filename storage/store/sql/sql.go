@@ -1326,7 +1326,8 @@ func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
 	if err != nil {
 		return err
 	}
-	// For each endpoint result in the suite, we need to store them
+	// All executed endpoint results belong to the same suite result. If any
+	// cannot be stored, roll back the transaction rather than persisting partial history.
 	for _, epResult := range result.EndpointResults {
 		// Create a temporary endpoint object for storage
 		ep := &endpoint.Endpoint{
@@ -1339,18 +1340,16 @@ func (s *Store) InsertSuiteResult(su *suite.Suite, result *suite.Result) error {
 			if errors.Is(err, common.ErrEndpointNotFound) {
 				// Endpoint doesn't exist, create it
 				if epID, err = s.insertEndpoint(tx, ep); err != nil {
-					logr.Errorf("[sql.InsertSuiteResult] Failed to create endpoint %s: %s", epResult.Name, err.Error())
-					continue
+					return fmt.Errorf("failed to create endpoint %s: %w", epResult.Name, err)
 				}
 			} else {
-				logr.Errorf("[sql.InsertSuiteResult] Failed to get endpoint %s: %s", epResult.Name, err.Error())
-				continue
+				return fmt.Errorf("failed to get endpoint %s: %w", epResult.Name, err)
 			}
 		}
 		// InsertEndpointResult the endpoint result with suite linkage
 		err = s.insertEndpointResultWithSuiteID(tx, epID, epResult, &suiteResultID)
 		if err != nil {
-			logr.Errorf("[sql.InsertSuiteResult] Failed to insert endpoint result for %s: %s", epResult.Name, err.Error())
+			return fmt.Errorf("failed to insert endpoint result for %s: %w", epResult.Name, err)
 		}
 	}
 	// Clean up old suite results
