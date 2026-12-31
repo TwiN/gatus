@@ -215,6 +215,9 @@ func CanPerformStartTLS(address string, config *Config) (connected bool, certifi
 	if err != nil {
 		return
 	}
+	// After STARTTLS the SMTP client owns the upgraded connection. Close it
+	// before the raw socket so the server receives the TLS close_notify alert.
+	defer smtpClient.Close()
 	err = smtpClient.StartTLS(tlsConfig)
 	if err != nil {
 		return
