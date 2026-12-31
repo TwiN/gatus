@@ -610,6 +610,7 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 		alert.TypeDatadog,
 		alert.TypeDiscord,
 		alert.TypeEmail,
+		alert.TypeFarazSMS,
 		alert.TypeGitHub,
 		alert.TypeGitLab,
 		alert.TypeGitea,

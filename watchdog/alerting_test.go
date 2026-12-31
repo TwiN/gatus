@@ -12,6 +12,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/provider/datadog"
 	"github.com/TwiN/gatus/v5/alerting/provider/discord"
 	"github.com/TwiN/gatus/v5/alerting/provider/email"
+	"github.com/TwiN/gatus/v5/alerting/provider/farazsms"
 	"github.com/TwiN/gatus/v5/alerting/provider/ifttt"
 	"github.com/TwiN/gatus/v5/alerting/provider/line"
 	"github.com/TwiN/gatus/v5/alerting/provider/matrix"
@@ -385,6 +386,19 @@ func TestHandleAlertingWithProviderThatReturnsAnError(t *testing.T) {
 			},
 		},
 		{
+			Name:      "farazsms",
+			AlertType: alert.TypeFarazSMS,
+			AlertingConfig: &alerting.Config{
+				FarazSMS: &farazsms.AlertProvider{
+					DefaultConfig: farazsms.Config{
+						APIKey:     "test-api-key",
+						LineNumber: "+983000505",
+						Recipients: []string{"09121234567"},
+					},
+				},
+			},
+		},
+		{
 			Name:      "plivo",
 			AlertType: alert.TypePlivo,
 			AlertingConfig: &alerting.Config{
@@ -709,9 +723,9 @@ func TestHandleAlertingOnExternalEndpointConversionPreservesReminderInterval(t *
 		Group: "g",
 		Alerts: []*alert.Alert{
 			{
-				Type:                   alert.TypeCustom,
-				Enabled:                &enabled,
-				FailureThreshold:       1,
+				Type:                    alert.TypeCustom,
+				Enabled:                 &enabled,
+				FailureThreshold:        1,
 				MinimumReminderInterval: time.Hour,
 			},
 		},
