@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	defaultAPIURL       = "https://api.iranpayamak.com/ws/v1/sms/simple"
+	defaultAPIURL       = "https://api.farazsms.com/ws/v1/sms/simple"
 	defaultNumberFormat = "english"
 )
 
