@@ -281,6 +281,99 @@ func TestCanPerformStartTLS(t *testing.T) {
 	}
 }
 
+// Annotate a bare TCP EOF so the TLS server can distinguish it from the EOF
+// returned after reading the peer's close_notify alert.
+type smtpShutdownTestConn struct{ net.Conn }
+
+func (c smtpShutdownTestConn) Read(p []byte) (int, error) {
+	n, err := c.Conn.Read(p)
+	if err == io.EOF {
+		return n, errors.New("TCP connection closed without TLS close_notify")
+	}
+	return n, err
+}
+
+func TestCanPerformStartTLSClosesSMTPTLSConnection(t *testing.T) {
+	cert, err := tls.LoadX509KeyPair("../testdata/cert.pem", "../testdata/cert.key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, reply string
+		wantSuccess bool
+	}{
+		{"accepted", "250 test", true},
+		{"rejected after upgrade", "451 temporary failure", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer listener.Close()
+			const timeout = 5 * time.Second
+			if err := listener.SetDeadline(time.Now().Add(timeout)); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() {
+				connected, certificate, err := CanPerformStartTLS(listener.Addr().String(), &Config{Insecure: true, Timeout: timeout})
+				if tc.wantSuccess {
+					if err == nil && (!connected || certificate == nil) {
+						err = errors.New("expected a successful check with a certificate")
+					}
+					done <- err
+				} else if err == nil || connected || certificate != nil {
+					done <- errors.New("expected the rejected EHLO to fail the check")
+				} else {
+					done <- nil
+				}
+			}()
+			conn, err := listener.Accept()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			if err := conn.SetDeadline(time.Now().Add(timeout)); err != nil {
+				t.Fatal(err)
+			}
+
+			writeLine := func(w io.Writer, line string) {
+				t.Helper()
+				if _, err := io.WriteString(w, line+"\r\n"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			expectCommand := func(r *bufio.Reader, command string) {
+				t.Helper()
+				line, err := r.ReadString('\n')
+				if err != nil {
+					t.Fatal(err)
+				}
+				if verb, _, _ := strings.Cut(strings.TrimSpace(line), " "); verb != command {
+					t.Fatalf("got %q, want %s", line, command)
+				}
+			}
+			plain := bufio.NewReader(conn)
+			writeLine(conn, "220 test ESMTP")
+			expectCommand(plain, "EHLO")
+			writeLine(conn, "250-test\r\n250 STARTTLS")
+			expectCommand(plain, "STARTTLS")
+			writeLine(conn, "220 Ready to start TLS")
+			upgraded := tls.Server(smtpShutdownTestConn{conn}, &tls.Config{Certificates: []tls.Certificate{cert}})
+			reader := bufio.NewReader(upgraded)
+			expectCommand(reader, "EHLO")
+			writeLine(upgraded, tc.reply)
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := reader.ReadByte(); err != io.EOF {
+				t.Fatalf("expected clean TLS shutdown, got %v", err)
+			}
+		})
+	}
+}
+
 func TestCanPerformStartTLSWithIMAP(t *testing.T) {
 	// Borrow the self-signed certificate of an httptest TLS server for the fake IMAP server
 	httpsServer := httptest.NewTLSServer(http.NotFoundHandler())
