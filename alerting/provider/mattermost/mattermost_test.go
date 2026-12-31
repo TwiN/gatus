@@ -40,9 +40,25 @@ func TestAlertProvider_ValidateWithOverride(t *testing.T) {
 			name: "duplicate group",
 			provider: AlertProvider{
 				DefaultConfig: Config{WebhookURL: "http://example.com"},
-				Overrides:     []Override{{Group: "group"}, {Group: "group"}},
+				Overrides:     []Override{{Group: "group", Config: Config{Channel: "one"}}, {Group: "group", Config: Config{Channel: "two"}}},
 			},
 			wantErr: ErrDuplicateGroupOverride,
+		},
+		{
+			name: "group without a route",
+			provider: AlertProvider{
+				DefaultConfig: Config{WebhookURL: "http://example.com"},
+				Overrides:     []Override{{Group: "group"}},
+			},
+			wantErr: ErrGroupOverrideRouteNotSet,
+		},
+		{
+			name: "client-only override still requires a route",
+			provider: AlertProvider{
+				DefaultConfig: Config{WebhookURL: "http://example.com"},
+				Overrides:     []Override{{Group: "group", Config: Config{ClientConfig: &client.Config{}}}},
+			},
+			wantErr: ErrGroupOverrideRouteNotSet,
 		},
 		{
 			name: "missing default webhook",

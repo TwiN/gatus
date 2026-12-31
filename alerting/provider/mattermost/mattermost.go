@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	ErrWebhookURLNotSet       = errors.New("webhook URL not set")
-	ErrDuplicateGroupOverride = errors.New("duplicate group override")
+	ErrWebhookURLNotSet         = errors.New("webhook URL not set")
+	ErrDuplicateGroupOverride   = errors.New("duplicate group override")
+	ErrGroupOverrideRouteNotSet = errors.New("group override must specify webhook-url or channel")
 )
 
 type Config struct {
@@ -68,6 +69,9 @@ func (provider *AlertProvider) Validate() error {
 		for _, override := range provider.Overrides {
 			if isAlreadyRegistered := registeredGroups[override.Group]; isAlreadyRegistered || override.Group == "" {
 				return ErrDuplicateGroupOverride
+			}
+			if override.WebhookURL == "" && override.Channel == "" {
+				return ErrGroupOverrideRouteNotSet
 			}
 			registeredGroups[override.Group] = true
 		}
