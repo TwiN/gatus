@@ -623,6 +623,7 @@ func ValidateAlertingConfig(alertingConfig *alerting.Config, endpoints []*endpoi
 		alert.TypeMatrix,
 		alert.TypeMattermost,
 		alert.TypeMessagebird,
+		alert.TypeMezon,
 		alert.TypeN8N,
 		alert.TypeNewRelic,
 		alert.TypeNtfy,
