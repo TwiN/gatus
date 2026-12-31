@@ -42,6 +42,7 @@ type Config struct {
 	DashboardSubheading     string   `yaml:"dashboard-subheading,omitempty"`   // Dashboard Description between header and endpoints
 	Header                  string   `yaml:"header,omitempty"`                 // Header is the text at the top of the page
 	Logo                    string   `yaml:"logo,omitempty"`                   // Logo to display on the page
+	DarkLogo                string   `yaml:"dark-logo,omitempty"`              // Optional override for Logo when the page is in dark mode
 	Link                    string   `yaml:"link,omitempty"`                   // Link to open when clicking on the logo
 	Favicon                 Favicon  `yaml:"favicon,omitempty"`                // Favourite icon to display in web browser tab or address bar
 	Buttons                 []Button `yaml:"buttons,omitempty"`                // Buttons to display below the header

@@ -174,9 +174,13 @@ const mobileMenuOpen = ref(false)
 const isOidcLoading = ref(false)
 const tooltipIsPersistent = ref(false)
 let configInterval = null
+let themeObserver = null
 
 // Computed properties
+const darkLogo = window.config?.darkLogo !== '{{ .UI.DarkLogo }}' ? window.config?.darkLogo : ''
+const darkTheme = ref(document.documentElement.classList.contains('dark'))
 const logo = computed(() => {
+  if (darkTheme.value && darkLogo) return darkLogo
   return window.config && window.config.logo && window.config.logo !== '{{ .UI.Logo }}' ? window.config.logo : ""
 })
 
@@ -249,6 +253,13 @@ const handleDocumentClick = (event) => {
 
 // Fetch config on mount and set up interval
 onMounted(() => {
+  if (darkLogo) {
+    // Follow the active page theme, including manual switches that override the system preference.
+    const updateTheme = () => { darkTheme.value = document.documentElement.classList.contains('dark') }
+    updateTheme()
+    themeObserver = new MutationObserver(updateTheme)
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] })
+  }
   fetchConfig()
   // Refresh config every 10 minutes for announcements
   configInterval = setInterval(fetchConfig, 600000)
@@ -258,6 +269,7 @@ onMounted(() => {
 
 // Clean up interval on unmount
 onUnmounted(() => {
+  themeObserver?.disconnect()
   if (configInterval) {
     clearInterval(configInterval)
     configInterval = null
