@@ -3310,6 +3310,9 @@ endpoints:
       - "[DNS_RCODE] == NOERROR"
 ```
 
+For a PTR query, `dns.query-name` accepts an IPv4 or IPv6 address (such as `192.0.2.5` or `2001:db8::1`)
+or a reverse DNS name (such as `5.2.0.192.in-addr.arpa.`).
+
 There are two placeholders that can be used in the conditions for endpoints of type DNS:
 - The placeholder `[BODY]` resolves to the output of the query. For instance, a query of type `A` would return an IPv4.
 - The placeholder `[DNS_RCODE]` resolves to the name associated to the response code returned by the query, such as
