@@ -1702,15 +1702,22 @@ endpoints:
 | `alerting.mattermost.overrides[].group`       | Endpoint group for which the configuration will be overridden by this configuration         | `""`          |
 | `alerting.mattermost.overrides[].*`           | See `alerting.mattermost.*` parameters                                                      | `{}`          |
 
+Group overrides can set a different `channel` while inheriting the default `webhook-url`.
+The incoming webhook must allow posting to the overridden channel.
+
 ```yaml
 alerting:
   mattermost:
     webhook-url: "http://**********/hooks/**********"
     client:
       insecure: true
+    overrides:
+      - group: infrastructure
+        channel: ops
 
 endpoints:
   - name: website
+    group: infrastructure
     url: "https://twin.sh/health"
     interval: 5m
     conditions:

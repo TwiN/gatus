@@ -23,39 +23,54 @@ func TestAlertProvider_Validate(t *testing.T) {
 }
 
 func TestAlertProvider_ValidateWithOverride(t *testing.T) {
-	providerWithInvalidOverrideGroup := AlertProvider{
-		Overrides: []Override{
-			{
-				Config: Config{WebhookURL: "http://example.com"},
-				Group:  "",
+	for _, scenario := range []struct {
+		name     string
+		provider AlertProvider
+		wantErr  error
+	}{
+		{
+			name: "missing group",
+			provider: AlertProvider{
+				DefaultConfig: Config{WebhookURL: "http://example.com"},
+				Overrides:     []Override{{Config: Config{WebhookURL: "http://example.com"}}},
+			},
+			wantErr: ErrDuplicateGroupOverride,
+		},
+		{
+			name: "duplicate group",
+			provider: AlertProvider{
+				DefaultConfig: Config{WebhookURL: "http://example.com"},
+				Overrides:     []Override{{Group: "group"}, {Group: "group"}},
+			},
+			wantErr: ErrDuplicateGroupOverride,
+		},
+		{
+			name: "missing default webhook",
+			provider: AlertProvider{
+				Overrides: []Override{{Group: "group", Config: Config{WebhookURL: "http://example.com"}}},
+			},
+			wantErr: ErrWebhookURLNotSet,
+		},
+		{
+			name: "override webhook",
+			provider: AlertProvider{
+				DefaultConfig: Config{WebhookURL: "http://example.com"},
+				Overrides:     []Override{{Group: "group", Config: Config{WebhookURL: "http://other.example.com"}}},
 			},
 		},
-	}
-	if err := providerWithInvalidOverrideGroup.Validate(); err == nil {
-		t.Error("provider Group shouldn't have been valid")
-	}
-	providerWithInvalidOverrideWebHookUrl := AlertProvider{
-		Overrides: []Override{
-			{
-				Config: Config{WebhookURL: ""},
-				Group:  "group",
+		{
+			name: "inherit default webhook",
+			provider: AlertProvider{
+				DefaultConfig: Config{WebhookURL: "http://example.com"},
+				Overrides:     []Override{{Group: "group", Config: Config{Channel: "ops"}}},
 			},
 		},
-	}
-	if err := providerWithInvalidOverrideWebHookUrl.Validate(); err == nil {
-		t.Error("provider WebHookURL shouldn't have been valid")
-	}
-	providerWithValidOverride := AlertProvider{
-		DefaultConfig: Config{WebhookURL: "http://example.com"},
-		Overrides: []Override{
-			{
-				Config: Config{WebhookURL: "http://example.com"},
-				Group:  "group",
-			},
-		},
-	}
-	if err := providerWithValidOverride.Validate(); err != nil {
-		t.Error("provider should've been valid")
+	} {
+		t.Run(scenario.name, func(t *testing.T) {
+			if err := scenario.provider.Validate(); err != scenario.wantErr {
+				t.Errorf("expected error %v, got %v", scenario.wantErr, err)
+			}
+		})
 	}
 }
 
