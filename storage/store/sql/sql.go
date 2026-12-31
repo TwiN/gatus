@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -822,27 +823,34 @@ func (s *Store) getEndpointResultsByEndpointID(tx *sql.Tx, endpointID int64, pag
 		if len(joinedErrors) != 0 {
 			result.Errors = strings.Split(joinedErrors, arraySeparator)
 		}
-		// This is faster than using a subselect
-		results = append([]*endpoint.Result{result}, results...)
+		results = append(results, result)
 		idResultMap[id] = result
 	}
+	// The query selects newest first, but the status exposes oldest first.
+	// Reverse once rather than allocating and copying the slice for every row.
+	slices.Reverse(results)
 	if len(idResultMap) == 0 {
 		// If there's no result, we'll just return an empty/nil slice
 		return
 	}
 	// Get condition results
 	args := make([]interface{}, 0, len(idResultMap))
-	query := `SELECT endpoint_result_id, condition, success
+	var query strings.Builder
+	query.WriteString(`SELECT endpoint_result_id, condition, success
 				FROM endpoint_result_conditions
-				WHERE endpoint_result_id IN (`
+				WHERE endpoint_result_id IN (`)
 	index := 1
 	for endpointResultID := range idResultMap {
-		query += "$" + strconv.Itoa(index) + ","
+		if index > 1 {
+			query.WriteByte(',')
+		}
+		query.WriteByte('$')
+		query.WriteString(strconv.Itoa(index))
 		args = append(args, endpointResultID)
 		index++
 	}
-	query = query[:len(query)-1] + ")"
-	rows, err = tx.Query(query, args...)
+	query.WriteByte(')')
+	rows, err = tx.Query(query.String(), args...)
 	if err != nil {
 		return nil, err
 	}
