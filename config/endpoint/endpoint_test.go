@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/TwiN/gatus/v5/config/gontext"
 	"github.com/TwiN/gatus/v5/config/maintenance"
 	"github.com/TwiN/gatus/v5/test"
+	dnsmsg "github.com/miekg/dns"
 )
 
 // isIgnorableNetworkTestError returns whether the given error message looks like a transient
@@ -1830,6 +1832,57 @@ func TestEndpoint_HideUIFeatures(t *testing.T) {
 				if hasConditions != tt.expectConditions {
 					t.Errorf("Expected conditions=%v, got conditions=%v (actual: %v)", tt.expectConditions, hasConditions, result.ConditionResults)
 				}
+			}
+		})
+	}
+}
+
+func TestEvaluatePTRWithIPAddress(t *testing.T) {
+	conn, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := &dnsmsg.Server{PacketConn: conn, Handler: dnsmsg.HandlerFunc(func(w dnsmsg.ResponseWriter, req *dnsmsg.Msg) {
+		reply := new(dnsmsg.Msg)
+		reply.SetReply(req)
+		q := req.Question[0]
+		reply.Answer = []dnsmsg.RR{&dnsmsg.PTR{
+			Hdr: dnsmsg.RR_Header{Name: q.Name, Rrtype: dnsmsg.TypePTR, Class: dnsmsg.ClassINET},
+			Ptr: q.Name,
+		}}
+		if err := w.WriteMsg(reply); err != nil {
+			t.Error(err)
+		}
+	})}
+	ready := make(chan struct{})
+	server.NotifyStartedFunc = func() { close(ready) }
+	done := make(chan error, 1)
+	go func() { done <- server.ActivateAndServe() }()
+	select {
+	case <-ready:
+	case err := <-done:
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := server.Shutdown(); err != nil {
+			t.Error(err)
+		}
+	})
+
+	for _, name := range []string{"192.0.2.5", "2001:db8::1", "5.2.0.192.in-addr.arpa."} {
+		t.Run(name, func(t *testing.T) {
+			want := name
+			if net.ParseIP(name) != nil {
+				want, _ = dnsmsg.ReverseAddr(name)
+			}
+			e := &Endpoint{Name: "reverse DNS", URL: conn.LocalAddr().String(),
+				DNSConfig:  &dns.Config{QueryType: "PTR", QueryName: name},
+				Conditions: []Condition{Condition("[BODY] == " + want)}}
+			if err := e.ValidateAndSetDefaults(); err != nil {
+				t.Fatal(err)
+			}
+			if result := e.EvaluateHealth(); !result.Success {
+				t.Fatalf("want PTR query for %s; got body %q, errors %v", want, result.Body, result.Errors)
 			}
 		})
 	}
