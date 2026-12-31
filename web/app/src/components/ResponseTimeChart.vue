@@ -260,7 +260,14 @@ const chartOptions = computed(() => {
   }
 })
 
+// Responses can arrive out of order: ignore those older than the last applied one or for another duration
+let lastRequestId = 0
+let lastAppliedRequestId = 0
+
 const fetchData = async () => {
+  const requestId = ++lastRequestId
+  const duration = props.duration
+  const isStale = () => requestId < lastAppliedRequestId || duration !== props.duration
   loading.value = true
   error.value = null
   try {
@@ -269,17 +276,24 @@ const fetchData = async () => {
     })
     if (response.status === 200) {
       const data = await response.json()
+      if (isStale()) return
+      lastAppliedRequestId = requestId
+      error.value = null
       timestamps.value = data.timestamps || []
       values.value = data.values || []
     } else {
+      if (isStale()) return
+      lastAppliedRequestId = requestId
       error.value = 'Failed to load chart data'
       console.error('[ResponseTimeChart] Error:', await response.text())
     }
   } catch (err) {
+    if (isStale()) return
+    lastAppliedRequestId = requestId
     error.value = 'Failed to load chart data'
     console.error('[ResponseTimeChart] Error:', err)
   } finally {
-    loading.value = false
+    if (!isStale()) loading.value = false
   }
 }
 
