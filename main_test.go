@@ -123,3 +123,123 @@ func TestInitializeStorageSeedsLastReminderSentOnRestore(t *testing.T) {
 		})
 	}
 }
+
+func TestPreserveLastReminderSentAcrossConfigReload(t *testing.T) {
+	enabled := true
+	newAlert := func() *alert.Alert {
+		return &alert.Alert{
+			Type:                    alert.TypeCustom,
+			Enabled:                 &enabled,
+			FailureThreshold:        2,
+			SuccessThreshold:        3,
+			Triggered:               true,
+			MinimumReminderInterval: 24 * time.Hour,
+		}
+	}
+	freshRegular := func() *endpoint.Endpoint {
+		ep := &endpoint.Endpoint{Name: "regular", URL: "https://example.com", Alerts: []*alert.Alert{newAlert()}}
+		ep.Alerts[0].Triggered = false
+		return ep
+	}
+
+	storageCfg := &storage.Config{Type: storage.TypeSQLite, Path: filepath.Join(t.TempDir(), "gatus.db")}
+	if err := storageCfg.ValidateAndSetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	persisted := &endpoint.Endpoint{Name: "regular", URL: "https://example.com", Alerts: []*alert.Alert{newAlert()}, NumberOfFailuresInARow: 2}
+	if err := store.Initialize(storageCfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Get().UpsertTriggeredEndpointAlert(persisted, persisted.Alerts[0]); err != nil {
+		t.Fatal(err)
+	}
+	store.Get().Close()
+
+	beforeReload := time.Now().Add(-25 * time.Hour)
+	previous := &config.Config{
+		Storage:   storageCfg,
+		Endpoints: []*endpoint.Endpoint{freshRegular()},
+	}
+	initializeStorage(previous)
+	previous.Endpoints[0].LastReminderSent = beforeReload
+	t.Cleanup(func() { store.Get().Close() })
+
+	reloaded := &config.Config{
+		Storage:   storageCfg,
+		Endpoints: []*endpoint.Endpoint{freshRegular()},
+	}
+	preserveLastReminderSentAcrossConfigReload(previous, reloaded)
+	initializeStorage(reloaded)
+
+	if reloaded.Endpoints[0].LastReminderSent.IsZero() {
+		t.Fatal("expected LastReminderSent to be preserved across config reload")
+	}
+	if reloaded.Endpoints[0].LastReminderSent.Sub(beforeReload).Abs() > time.Second {
+		t.Fatalf("expected preserved LastReminderSent %s, got %s", beforeReload, reloaded.Endpoints[0].LastReminderSent)
+	}
+	if time.Since(reloaded.Endpoints[0].LastReminderSent) < 24*time.Hour {
+		t.Fatal("preserved timestamp should still respect minimum-reminder-interval after reload")
+	}
+}
+
+func TestPreserveLastReminderSentAcrossConfigReload_skipsWhenAlertsChange(t *testing.T) {
+	enabled := true
+	baseAlert := func() *alert.Alert {
+		return &alert.Alert{
+			Type:                    alert.TypeCustom,
+			Enabled:                 &enabled,
+			FailureThreshold:        2,
+			SuccessThreshold:        3,
+			Triggered:               true,
+			MinimumReminderInterval: time.Hour,
+		}
+	}
+
+	storageCfg := &storage.Config{Type: storage.TypeSQLite, Path: filepath.Join(t.TempDir(), "gatus.db")}
+	if err := storageCfg.ValidateAndSetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	persisted := &endpoint.Endpoint{
+		Name: "regular", URL: "https://example.com", Alerts: []*alert.Alert{baseAlert()}, NumberOfFailuresInARow: 2,
+	}
+	if err := store.Initialize(storageCfg); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Get().UpsertTriggeredEndpointAlert(persisted, persisted.Alerts[0]); err != nil {
+		t.Fatal(err)
+	}
+	store.Get().Close()
+
+	previous := &config.Config{
+		Storage: storageCfg,
+		Endpoints: []*endpoint.Endpoint{{
+			Name: "regular", URL: "https://example.com", Alerts: []*alert.Alert{baseAlert()},
+		}},
+	}
+	initializeStorage(previous)
+	previous.Endpoints[0].LastReminderSent = time.Now().Add(-48 * time.Hour)
+	t.Cleanup(func() { store.Get().Close() })
+
+	changedAlert := baseAlert()
+	changedAlert.FailureThreshold = 5
+	reloaded := &config.Config{
+		Storage: storageCfg,
+		Endpoints: []*endpoint.Endpoint{{
+			Name: "regular", URL: "https://example.com", Alerts: []*alert.Alert{changedAlert},
+		}},
+	}
+	reloaded.Endpoints[0].Alerts[0].Triggered = false
+
+	preserveLastReminderSentAcrossConfigReload(previous, reloaded)
+	if !reloaded.Endpoints[0].LastReminderSent.IsZero() {
+		t.Fatal("should not preserve LastReminderSent when alert configuration changed")
+	}
+
+	initializeStorage(reloaded)
+	if reloaded.Endpoints[0].Alerts[0].Triggered {
+		t.Fatal("triggered state from the previous alert configuration should not be restored")
+	}
+	if !reloaded.Endpoints[0].LastReminderSent.IsZero() {
+		t.Fatal("LastReminderSent should remain zero when no triggered alert is restored")
+	}
+}
