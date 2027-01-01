@@ -11,6 +11,7 @@
           <div class="flex items-start justify-between">
             <div>
               <h1 class="text-4xl font-bold tracking-tight">{{ endpointStatus.name }}</h1>
+              <p v-if="endpointStatus.description" class="text-muted-foreground mt-2">{{ endpointStatus.description }}</p>
               <div class="flex items-center gap-3 text-muted-foreground mt-2">
                 <span v-if="endpointStatus.group">Group: {{ endpointStatus.group }}</span>
                 <span v-if="endpointStatus.group && hostname">•</span>

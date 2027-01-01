@@ -11,6 +11,9 @@ type Status struct {
 	// Group the endpoint is a part of. Used for grouping multiple endpoints together on the front end.
 	Group string `json:"group,omitempty"`
 
+	// Description of the endpoint
+	Description string `json:"description,omitempty"`
+
 	// Key of the Endpoint
 	Key string `json:"key"`
 

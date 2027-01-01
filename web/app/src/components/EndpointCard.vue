@@ -6,13 +6,21 @@
           <CardTitle class="text-base sm:text-lg truncate">
             <a 
               class="hover:text-primary cursor-pointer hover:underline text-sm sm:text-base block truncate" 
-              :title="endpoint.name"
+              :title="endpoint.description ? undefined : endpoint.name"
               :href="`/endpoints/${props.endpoint.key}`"
               role="link"
               tabindex="0"
-              :aria-label="`View details for ${endpoint.name}`">
+              :aria-label="`View details for ${endpoint.name}`"
+              @mouseenter="handleNameMouseEnter"
+              @mouseleave="handleNameMouseLeave">
               {{ endpoint.name }}
             </a>
+            <div
+              v-if="endpoint.description && descriptionTooltipVisible"
+              class="fixed z-50 px-3 py-2 text-sm font-normal rounded-md shadow-lg border bg-popover text-popover-foreground border-border max-w-xs whitespace-normal pointer-events-none"
+              :style="`top: ${descriptionTooltipTop}px; left: ${descriptionTooltipLeft}px;`">
+              {{ endpoint.description }}
+            </div>
           </CardTitle>
           <div class="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground min-h-[1.25rem]">
             <span v-if="endpoint.group" class="truncate" :title="endpoint.group">{{ endpoint.group }}</span>
@@ -86,6 +94,23 @@ const emit = defineEmits(['showTooltip'])
 
 // Track selected data point
 const selectedResultIndex = ref(null)
+
+// Track the endpoint description tooltip
+const descriptionTooltipVisible = ref(false)
+const descriptionTooltipTop = ref(0)
+const descriptionTooltipLeft = ref(0)
+
+const handleNameMouseEnter = (event) => {
+  if (!props.endpoint.description) return
+  const rect = event.currentTarget.getBoundingClientRect()
+  descriptionTooltipTop.value = Math.round(rect.bottom + 8)
+  descriptionTooltipLeft.value = Math.round(rect.left)
+  descriptionTooltipVisible.value = true
+}
+
+const handleNameMouseLeave = () => {
+  descriptionTooltipVisible.value = false
+}
 
 const latestResult = computed(() => {
   if (!props.endpoint.results || props.endpoint.results.length === 0) {

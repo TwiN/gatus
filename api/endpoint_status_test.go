@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -227,5 +228,47 @@ func TestEndpointStatuses(t *testing.T) {
 				t.Errorf("expected:\n %s\n\ngot:\n %s", scenario.ExpectedBody, string(body))
 			}
 		})
+	}
+}
+
+func TestEndpointStatusesWithDescription(t *testing.T) {
+	defer store.Get().Clear()
+	defer cache.Clear()
+	describedEndpoint := endpoint.Endpoint{
+		Name:        "described",
+		Group:       "core",
+		Description: "Probes the service from outside to confirm it can be reached.",
+		URL:         "https://example.org/what/ever",
+		Method:      "GET",
+		Interval:    30 * time.Second,
+		Conditions:  []endpoint.Condition{endpoint.Condition("[STATUS] == 200")},
+	}
+	store.Get().InsertEndpointResult(&describedEndpoint, &endpoint.Result{Success: true, Duration: time.Millisecond, Timestamp: time.Now()})
+	api := New(&config.Config{
+		Metrics:   true,
+		Endpoints: []*endpoint.Endpoint{&describedEndpoint},
+		Storage: &storage.Config{
+			MaximumNumberOfResults: storage.DefaultMaximumNumberOfResults,
+			MaximumNumberOfEvents:  storage.DefaultMaximumNumberOfEvents,
+		},
+	})
+	router := api.Router()
+	for _, path := range []string{"/api/v1/endpoints/statuses", "/api/v1/endpoints/core_described/statuses"} {
+		request := httptest.NewRequest("GET", path, http.NoBody)
+		response, err := router.Test(request)
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if response.StatusCode != http.StatusOK {
+			t.Errorf("%s should have returned %d, but returned %d instead", path, http.StatusOK, response.StatusCode)
+		}
+		body, err := io.ReadAll(response.Body)
+		_ = response.Body.Close()
+		if err != nil {
+			t.Fatal("expected no error, got", err)
+		}
+		if !strings.Contains(string(body), `"description":"Probes the service from outside to confirm it can be reached."`) {
+			t.Errorf("expected response body for %s to contain the endpoint description, got: %s", path, string(body))
+		}
 	}
 }
