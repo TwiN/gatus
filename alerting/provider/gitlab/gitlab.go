@@ -171,7 +171,14 @@ func (provider *AlertProvider) buildAlertBody(cfg *Config, ep *endpoint.Endpoint
 	} else {
 		message = fmt.Sprintf("An alert for *%s* has been triggered due to having failed %d time(s) in a row", ep.DisplayName(), alert.FailureThreshold)
 	}
-	body.Description = message + description + formattedConditionResults
+	var formattedErrors string
+	if !resolved && len(result.Errors) > 0 {
+		formattedErrors = "\n\n## Errors\n"
+		for _, err := range result.Errors {
+			formattedErrors += fmt.Sprintf("\n```\n%s\n```\n", err)
+		}
+	}
+	body.Description = message + description + formattedConditionResults + formattedErrors
 	bodyAsJSON, _ := json.Marshal(body)
 	return bodyAsJSON
 }
