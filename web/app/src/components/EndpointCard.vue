@@ -15,12 +15,14 @@
               @mouseleave="handleNameMouseLeave">
               {{ endpoint.name }}
             </a>
-            <div
-              v-if="endpoint.description && descriptionTooltipVisible"
-              class="fixed z-50 px-3 py-2 text-sm font-normal rounded-md shadow-lg border bg-popover text-popover-foreground border-border max-w-xs whitespace-normal pointer-events-none"
-              :style="`top: ${descriptionTooltipTop}px; left: ${descriptionTooltipLeft}px;`">
-              {{ endpoint.description }}
-            </div>
+            <Teleport to="body">
+              <div
+                v-if="endpoint.description && descriptionTooltipVisible"
+                class="fixed z-50 px-3 py-2 text-sm font-normal rounded-md shadow-lg border bg-popover text-popover-foreground border-border max-w-xs whitespace-normal pointer-events-none"
+                :style="`top: ${descriptionTooltipTop}px; left: ${descriptionTooltipLeft}px;`">
+                {{ endpoint.description }}
+              </div>
+            </Teleport>
           </CardTitle>
           <div class="flex items-center gap-2 text-xs sm:text-sm text-muted-foreground min-h-[1.25rem]">
             <span v-if="endpoint.group" class="truncate" :title="endpoint.group">{{ endpoint.group }}</span>
