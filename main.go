@@ -3,9 +3,13 @@ package main
 import (
 	"os"
 	"os/signal"
+	"slices"
+	"sort"
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/TwiN/gatus/v5/alerting/alert"
 
 	"github.com/TwiN/gatus/v5/config"
 	"github.com/TwiN/gatus/v5/controller"
@@ -229,12 +233,89 @@ func initializeStorage(cfg *config.Config) {
 // Tradeoff: the first reminder after a restart is delayed by the full
 // MinimumReminderInterval, even if a reminder was sent moments before
 // shutdown. For a process that has been up for weeks that gap is effectively
-// unbounded. Persisting LastReminderSent (or a dedicated lastReminderAt)
-// would be more accurate but requires a storage-format change; this in-memory
-// seed is the approximation used here.
+// unbounded. Config hot reload preserves the in-process LastReminderSent when
+// alert configuration is unchanged (see preserveLastReminderSentAcrossConfigReload).
+// Persisting LastReminderSent (or a dedicated lastReminderAt) would be more
+// accurate across restarts but requires a storage-format change; this
+// in-memory seed is the approximation used on cold start.
 func seedLastReminderSentOnRestore(lastReminderSent *time.Time) {
 	if lastReminderSent.IsZero() {
 		*lastReminderSent = time.Now()
+	}
+}
+
+type endpointLastReminderSnapshot struct {
+	enabledAlertChecksums []string
+	lastReminderSent      time.Time
+}
+
+func sortedEnabledAlertChecksums(alerts []*alert.Alert) []string {
+	var checksums []string
+	for _, a := range alerts {
+		if a.IsEnabled() {
+			checksums = append(checksums, a.Checksum())
+		}
+	}
+	sort.Strings(checksums)
+	return checksums
+}
+
+func lastReminderSentSnapshotsByEndpointKey(cfg *config.Config) map[string]endpointLastReminderSnapshot {
+	snapshots := make(map[string]endpointLastReminderSnapshot)
+	for _, ep := range cfg.Endpoints {
+		snapshots[ep.Key()] = endpointLastReminderSnapshot{
+			enabledAlertChecksums: sortedEnabledAlertChecksums(ep.Alerts),
+			lastReminderSent:      ep.LastReminderSent,
+		}
+	}
+	for _, ee := range cfg.ExternalEndpoints {
+		snapshots[ee.Key()] = endpointLastReminderSnapshot{
+			enabledAlertChecksums: sortedEnabledAlertChecksums(ee.Alerts),
+			lastReminderSent:      ee.LastReminderSent,
+		}
+	}
+	for _, suite := range cfg.Suites {
+		for _, ep := range suite.Endpoints {
+			snapshots[ep.Key()] = endpointLastReminderSnapshot{
+				enabledAlertChecksums: sortedEnabledAlertChecksums(ep.Alerts),
+				lastReminderSent:      ep.LastReminderSent,
+			}
+		}
+	}
+	return snapshots
+}
+
+func tryPreserveLastReminderSent(key string, alerts []*alert.Alert, dest *time.Time, previous map[string]endpointLastReminderSnapshot) {
+	snapshot, ok := previous[key]
+	if !ok || snapshot.lastReminderSent.IsZero() {
+		return
+	}
+	if !slices.Equal(snapshot.enabledAlertChecksums, sortedEnabledAlertChecksums(alerts)) {
+		return
+	}
+	*dest = snapshot.lastReminderSent
+}
+
+// preserveLastReminderSentAcrossConfigReload copies in-memory LastReminderSent
+// from the previously running configuration onto freshly parsed endpoints when
+// enabled alert definitions are unchanged. Config hot reload calls
+// initializeStorage on new objects; without this, seedLastReminderSentOnRestore
+// would reset the reminder clock on every reload.
+func preserveLastReminderSentAcrossConfigReload(previous, updated *config.Config) {
+	if previous == nil || updated == nil {
+		return
+	}
+	previousSnapshots := lastReminderSentSnapshotsByEndpointKey(previous)
+	for _, ep := range updated.Endpoints {
+		tryPreserveLastReminderSent(ep.Key(), ep.Alerts, &ep.LastReminderSent, previousSnapshots)
+	}
+	for _, ee := range updated.ExternalEndpoints {
+		tryPreserveLastReminderSent(ee.Key(), ee.Alerts, &ee.LastReminderSent, previousSnapshots)
+	}
+	for _, suite := range updated.Suites {
+		for _, ep := range suite.Endpoints {
+			tryPreserveLastReminderSent(ep.Key(), ep.Alerts, &ep.LastReminderSent, previousSnapshots)
+		}
 	}
 }
 
@@ -267,6 +348,7 @@ func listenToConfigurationFileChanges(cfg *config.Config) {
 				}
 			}
 			store.Get().Close()
+			preserveLastReminderSentAcrossConfigReload(cfg, updatedConfig)
 			initializeStorage(updatedConfig)
 			start(updatedConfig)
 			return
