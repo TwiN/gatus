@@ -173,7 +173,14 @@ func (provider *AlertProvider) buildMessageSubjectAndBody(ep *endpoint.Endpoint,
 			extraLabels += fmt.Sprintf("  %s: %s\n", key, value)
 		}
 	}
-	return subject, message + description + extraLabels + formattedConditionResults
+	var formattedErrors string
+	if len(result.Errors) > 0 {
+		formattedErrors = "\n\nErrors:\n"
+		for _, err := range result.Errors {
+			formattedErrors += err + "\n"
+		}
+	}
+	return subject, message + description + extraLabels + formattedConditionResults + formattedErrors
 }
 
 // GetDefaultAlert returns the provider's default alert configuration

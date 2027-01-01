@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -132,9 +133,54 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 		Provider     AlertProvider
 		Alert        alert.Alert
 		NoConditions bool
+		Errors       []string
 		Resolved     bool
 		ExpectedBody string
 	}{
+		{
+			Name:         "triggered-with-errors",
+			Errors:       []string{"connection refused", "certificate has expired"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     false,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been triggered:\\n—\\n    _healthcheck failed 3 time(s) in a row_\\n—   \\n*Description* \\ndescription-1  \\n\\n*Condition results*\\n❌ - `[CONNECTED] == true`\\n❌ - `[STATUS] == 200`\\n*Errors*\\n```\\nconnection refused\\ncertificate has expired\\n```\\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
+		{
+			Name:         "triggered-with-markdown-in-errors-and-no-conditions",
+			NoConditions: true,
+			Errors:       []string{"disk_usage [root] above 90% for `/`"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     false,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been triggered:\\n—\\n    _healthcheck failed 3 time(s) in a row_\\n—   \\n*Description* \\ndescription-1  \\n\\n*Errors*\\n```\\ndisk_usage [root] above 90% for '/'\\n```\\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
+		{
+			Name:         "triggered-with-long-errors-truncated-inside-multibyte-character",
+			NoConditions: true,
+			Errors:       []string{strings.Repeat("a", 1499) + "ü is cut"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &firstDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     false,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been triggered:\\n—\\n    _healthcheck failed 3 time(s) in a row_\\n—   \\n*Description* \\ndescription-1  \\n\\n*Errors*\\n```\\n" + strings.Repeat("a", 1499) + "…\\n```\\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
+		{
+			Name:         "triggered-with-errors-and-no-conditions-and-no-description",
+			NoConditions: true,
+			Errors:       []string{"connection refused"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     false,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been triggered:\\n—\\n    _healthcheck failed 3 time(s) in a row_\\n—  \\n*Errors*\\n```\\nconnection refused\\n```\\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
+		{
+			Name:         "resolved-without-errors",
+			NoConditions: true,
+			Errors:       []string{"stale error"},
+			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
+			Alert:        alert.Alert{Description: &secondDescription, SuccessThreshold: 5, FailureThreshold: 3},
+			Resolved:     true,
+			ExpectedBody: "{\"chat_id\":\"123\",\"text\":\"⛑ *Gatus* \\nAn alert for *endpoint-name* has been resolved:\\n—\\n    _healthcheck passing successfully 5 time(s) in a row_\\n—   \\n*Description* \\ndescription-2  \\n\",\"parse_mode\":\"MARKDOWN\"}",
+		},
 		{
 			Name:         "triggered",
 			Provider:     AlertProvider{DefaultConfig: Config{ID: "123"}},
@@ -185,7 +231,7 @@ func TestAlertProvider_buildRequestBody(t *testing.T) {
 				&scenario.Provider.DefaultConfig,
 				&endpoint.Endpoint{Name: "endpoint-name"},
 				&scenario.Alert,
-				&endpoint.Result{ConditionResults: conditionResults},
+				&endpoint.Result{ConditionResults: conditionResults, Errors: scenario.Errors},
 				scenario.Resolved,
 			)
 			if string(body) != scenario.ExpectedBody {
@@ -301,4 +347,33 @@ func TestAlertProvider_GetConfig(t *testing.T) {
 			t.Errorf("unexpected error: %s", err)
 		}
 	})
+}
+
+func TestFormatErrors(t *testing.T) {
+	scenarios := []struct {
+		Name     string
+		Errors   []string
+		Expected string
+	}{
+		{Name: "multiple", Errors: []string{"first", "second"}, Expected: "first\nsecond"},
+		{Name: "backticks", Errors: []string{"`a`", "```b\n```", "c`"}, Expected: "'a'\n'''b\n'''\nc'"},
+		{Name: "at-limit", Errors: []string{strings.Repeat("a", 1498) + "ü"}, Expected: strings.Repeat("a", 1498) + "ü"},
+		{Name: "cut-inside-2-byte-character", Errors: []string{strings.Repeat("a", 1499) + "ü"}, Expected: strings.Repeat("a", 1499) + "…"},
+		{Name: "cut-inside-4-byte-character", Errors: []string{strings.Repeat("a", 1497) + "🔥"}, Expected: strings.Repeat("a", 1497) + "…"},
+		{Name: "cut-with-backticks", Errors: []string{strings.Repeat("`", 2000)}, Expected: strings.Repeat("'", 1500) + "…"},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.Name, func(t *testing.T) {
+			actual := formatErrors(scenario.Errors)
+			if actual != scenario.Expected {
+				t.Errorf("expected %q, got %q", scenario.Expected, actual)
+			}
+			if strings.Contains(actual, "`") {
+				t.Errorf("expected no backticks, because they would end the pre block, got %q", actual)
+			}
+			if !utf8.ValidString(actual) {
+				t.Errorf("expected valid UTF-8, got %q", actual)
+			}
+		})
+	}
 }

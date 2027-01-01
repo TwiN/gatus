@@ -13,6 +13,7 @@ import (
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/alerting/provider"
 	"github.com/TwiN/gatus/v5/alerting/provider/awsses"
+	"github.com/TwiN/gatus/v5/alerting/provider/bark"
 	"github.com/TwiN/gatus/v5/alerting/provider/clickup"
 	"github.com/TwiN/gatus/v5/alerting/provider/custom"
 	"github.com/TwiN/gatus/v5/alerting/provider/datadog"
@@ -66,6 +67,7 @@ import (
 func TestLoadConfiguration(t *testing.T) {
 	yes := true
 	dir := t.TempDir()
+	symlinkDir := dir + "-sym"
 	scenarios := []struct {
 		name           string
 		configPath     string            // value to pass as the configPath parameter in LoadConfiguration
@@ -141,6 +143,27 @@ endpoints:
 				"config.yaml": "",
 			},
 			expectedError: ErrNoEndpointOrSuiteInConfig,
+		},
+		{
+			name:       "dir-symlink",
+			configPath: symlinkDir,
+			pathAndFiles: map[string]string{
+				"config.yaml": `
+endpoints:
+  - name: website
+    url: https://twin.sh/health
+    conditions:
+      - "[STATUS] == 200"`,
+			},
+			expectedConfig: &Config{
+				Endpoints: []*endpoint.Endpoint{
+					{
+						Name:       "website",
+						URL:        "https://twin.sh/health",
+						Conditions: []endpoint.Condition{"[STATUS] == 200"},
+					},
+				},
+			},
 		},
 		{
 			name:       "dir-with-two-config-files",
@@ -263,10 +286,14 @@ endpoints:
 					t.Fatalf("[%s] failed to write file: %v", scenario.name, err)
 				}
 			}
+			if err := os.Symlink(dir, symlinkDir); err != nil {
+				t.Fatalf("[%s] failed to write symlink: %v", scenario.name, err)
+			}
 			defer func(pathAndFiles map[string]string) {
 				for path := range pathAndFiles {
 					_ = os.Remove(filepath.Join(dir, path))
 				}
+				_ = os.Remove(symlinkDir)
 			}(scenario.pathAndFiles)
 			config, err := LoadConfiguration(scenario.configPath)
 			if !errors.Is(err, scenario.expectedError) {
@@ -1382,6 +1409,116 @@ endpoints:
 	}
 }
 
+func TestParseAndValidateConfigBytesWithAlertingAndDefaultAlertInSuites(t *testing.T) {
+	config, err := parseAndValidateConfigBytes([]byte(`
+alerting:
+  custom:
+    url: "https://example.com/alert"
+    default-alert:
+      enabled: true
+      description: default description
+      failure-threshold: 1
+      success-threshold: 1
+      send-on-resolved: true
+      minimum-reminder-interval: 10m
+  slack:
+    webhook-url: "http://example.com"
+
+endpoints:
+  - name: website
+    url: https://twin.sh/health
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: custom
+
+suites:
+  - name: suite-one
+    group: core
+    interval: 30s
+    endpoints:
+      - name: step1
+        url: https://example.com/step1
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+          - type: custom
+            failure-threshold: 5
+            send-on-resolved: false
+            description: step description
+          - type: slack
+      - name: step2
+        url: https://example.com/step2
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+  - name: suite-two
+    interval: 30s
+    endpoints:
+      - name: step1
+        url: https://example.com/step1
+        conditions:
+          - "[STATUS] == 200"
+        alerts:
+          - type: custom
+`))
+	if err != nil {
+		t.Fatal("expected no error, got", err)
+	}
+	if config == nil {
+		t.Fatal("Config shouldn't have been nil")
+	}
+	type expectedAlert struct {
+		failureThreshold int
+		successThreshold int
+		sendOnResolved   bool
+		description      string
+		reminderInterval time.Duration
+	}
+	inherited := expectedAlert{failureThreshold: 1, successThreshold: 1, sendOnResolved: true, description: "default description", reminderInterval: 10 * time.Minute}
+	scenarios := []struct {
+		name     string
+		alert    *alert.Alert
+		expected expectedAlert
+	}{
+		{name: "endpoint", alert: config.Endpoints[0].Alerts[0], expected: inherited},
+		{name: "suite-one/step1/default", alert: config.Suites[0].Endpoints[0].Alerts[0], expected: inherited},
+		{
+			name:     "suite-one/step1/overridden",
+			alert:    config.Suites[0].Endpoints[0].Alerts[1],
+			expected: expectedAlert{failureThreshold: 5, successThreshold: 1, sendOnResolved: false, description: "step description", reminderInterval: 10 * time.Minute},
+		},
+		{
+			name:     "suite-one/step1/provider-without-default-alert",
+			alert:    config.Suites[0].Endpoints[0].Alerts[2],
+			expected: expectedAlert{failureThreshold: 3, successThreshold: 2},
+		},
+		{name: "suite-one/step2", alert: config.Suites[0].Endpoints[1].Alerts[0], expected: inherited},
+		{name: "suite-two/step1", alert: config.Suites[1].Endpoints[0].Alerts[0], expected: inherited},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			if scenario.alert.FailureThreshold != scenario.expected.failureThreshold {
+				t.Errorf("expected failure threshold to be %d, got %d", scenario.expected.failureThreshold, scenario.alert.FailureThreshold)
+			}
+			if scenario.alert.SuccessThreshold != scenario.expected.successThreshold {
+				t.Errorf("expected success threshold to be %d, got %d", scenario.expected.successThreshold, scenario.alert.SuccessThreshold)
+			}
+			if scenario.alert.IsSendingOnResolved() != scenario.expected.sendOnResolved {
+				t.Errorf("expected send-on-resolved to be %v, got %v", scenario.expected.sendOnResolved, scenario.alert.IsSendingOnResolved())
+			}
+			if scenario.alert.GetDescription() != scenario.expected.description {
+				t.Errorf("expected description to be %q, got %q", scenario.expected.description, scenario.alert.GetDescription())
+			}
+			if scenario.alert.MinimumReminderInterval != scenario.expected.reminderInterval {
+				t.Errorf("expected minimum reminder interval to be %s, got %s", scenario.expected.reminderInterval, scenario.alert.MinimumReminderInterval)
+			}
+		})
+	}
+}
+
 func TestParseAndValidateConfigBytesWithAlertingAndDefaultAlertAndMultipleAlertsOfSameTypeWithOverriddenParameters(t *testing.T) {
 	config, err := parseAndValidateConfigBytes([]byte(`
 alerting:
@@ -1872,6 +2009,7 @@ func TestParseAndValidateConfigBytesWithNoEndpoints(t *testing.T) {
 func TestGetAlertingProviderByAlertType(t *testing.T) {
 	alertingConfig := &alerting.Config{
 		AWSSimpleEmailService: &awsses.AlertProvider{},
+		Bark:                  &bark.AlertProvider{},
 		ClickUp:               &clickup.AlertProvider{},
 		Custom:                &custom.AlertProvider{},
 		Datadog:               &datadog.AlertProvider{},
@@ -1918,6 +2056,7 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 		expected  provider.AlertProvider
 	}{
 		{alertType: alert.TypeAWSSES, expected: alertingConfig.AWSSimpleEmailService},
+		{alertType: alert.TypeBark, expected: alertingConfig.Bark},
 		{alertType: alert.TypeClickUp, expected: alertingConfig.ClickUp},
 		{alertType: alert.TypeCustom, expected: alertingConfig.Custom},
 		{alertType: alert.TypeDatadog, expected: alertingConfig.Datadog},
@@ -1965,6 +2104,70 @@ func TestGetAlertingProviderByAlertType(t *testing.T) {
 				t.Errorf("expected %s configuration", scenario.alertType)
 			}
 		})
+	}
+}
+
+func TestParseAndValidateConfigBytesWithBarkAlerting(t *testing.T) {
+	t.Parallel()
+
+	config, err := parseAndValidateConfigBytes([]byte(`
+alerting:
+  bark:
+    server-url: https://bark.example.com/
+    device-key: test-device-key
+    title: Gatus status
+    group: gatus
+    default-alert:
+      failure-threshold: 7
+      success-threshold: 4
+      send-on-resolved: true
+    overrides:
+      - group: production
+        level: passive
+
+endpoints:
+  - name: api
+    group: production
+    url: https://example.com/health
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: bark
+        provider-override:
+          group: incident
+          sound: alarm
+`))
+	if err != nil {
+		t.Fatal("expected Bark configuration to parse, got", err)
+	}
+	if config.Alerting == nil || config.Alerting.Bark == nil {
+		t.Fatal("expected Bark alerting provider")
+	}
+	if config.Alerting.Bark.DefaultConfig.ServerURL != "https://bark.example.com" {
+		t.Errorf("expected normalized Bark server URL, got %q", config.Alerting.Bark.DefaultConfig.ServerURL)
+	}
+	if config.Alerting.Bark.DefaultConfig.DeviceKey != "test-device-key" {
+		t.Error("expected Bark device key to be parsed")
+	}
+	if config.Alerting.Bark.DefaultConfig.Group != "gatus" {
+		t.Errorf("expected Bark notification group %q, got %q", "gatus", config.Alerting.Bark.DefaultConfig.Group)
+	}
+	if config.Alerting.GetAlertingProviderByAlertType(alert.TypeBark) != config.Alerting.Bark {
+		t.Error("expected Bark provider to be discoverable by alert type")
+	}
+	endpointAlert := config.Endpoints[0].Alerts[0]
+	if endpointAlert.Type != alert.TypeBark {
+		t.Errorf("expected alert type %q, got %q", alert.TypeBark, endpointAlert.Type)
+	}
+	if endpointAlert.FailureThreshold != 7 || endpointAlert.SuccessThreshold != 4 || !endpointAlert.IsSendingOnResolved() {
+		t.Errorf("expected Bark default alert to be merged, got %#v", endpointAlert)
+	}
+	merged, err := config.Alerting.Bark.GetConfig(config.Endpoints[0].Group, endpointAlert)
+	if err != nil {
+		t.Fatal("expected merged Bark configuration to be valid, got", err)
+	}
+	if merged.Level != "passive" || merged.Sound != "alarm" || merged.Group != "incident" {
+		t.Errorf("expected group and alert overrides, got %#v", merged)
 	}
 }
 

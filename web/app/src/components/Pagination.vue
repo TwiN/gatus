@@ -38,6 +38,10 @@ const props = defineProps({
   currentPageProp: {
     type: Number,
     default: 1
+  },
+  lastPage: {
+    type: Number,
+    default: null
   }
 })
 
@@ -55,7 +59,9 @@ const maxPages = computed(() => {
       maxResults = parsed
     }
   }
-  return Math.ceil(maxResults / props.numberOfResultsPerPage)
+  const pages = Math.ceil(maxResults / props.numberOfResultsPerPage)
+  // If the last page with results is known, there is no point in offering older (empty) pages
+  return props.lastPage ? Math.min(pages, props.lastPage) : pages
 })
 
 const nextPage = () => {
