@@ -20,7 +20,8 @@
             <span v-if="hostname" class="truncate" :title="hostname">{{ hostname }}</span>
           </div>
         </div>
-        <div class="flex-shrink-0 ml-2">
+        <div class="flex-shrink-0 ml-2 flex items-center gap-2">
+          <span v-if="latestDuration" class="text-xs sm:text-sm text-muted-foreground" title="Latest response time">{{ latestDuration }}</span>
           <StatusBadge :status="currentStatus" />
         </div>
       </div>
@@ -97,6 +98,13 @@ const latestResult = computed(() => {
 const currentStatus = computed(() => {
   if (!latestResult.value) return 'unknown'
   return latestResult.value.success ? 'healthy' : 'unhealthy'
+})
+
+const latestDuration = computed(() => {
+  if (!latestResult.value) {
+    return null
+  }
+  return `${Math.trunc(latestResult.value.duration / 1000000)}ms`
 })
 
 const hostname = computed(() => {
