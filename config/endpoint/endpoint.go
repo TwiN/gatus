@@ -92,6 +92,10 @@ type Endpoint struct {
 	// Group the endpoint is a part of. Used for grouping multiple endpoints together on the front end.
 	Group string `yaml:"group,omitempty"`
 
+	// Description of the endpoint. Used for providing additional context about the endpoint on the front end,
+	// where it is displayed as a tooltip when hovering over the endpoint's name.
+	Description string `yaml:"description,omitempty"`
+
 	// URL to send the request to
 	URL string `yaml:"url"`
 

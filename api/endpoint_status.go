@@ -36,6 +36,7 @@ func EndpointStatuses(cfg *config.Config) fiber.Handler {
 			} else if endpointStatusesFromRemote != nil {
 				endpointStatuses = append(endpointStatuses, endpointStatusesFromRemote...)
 			}
+			populateEndpointStatusDescriptions(cfg, endpointStatuses)
 			// Marshal endpoint statuses to JSON
 			data, err = json.Marshal(endpointStatuses)
 			if err != nil {
@@ -48,6 +49,27 @@ func EndpointStatuses(cfg *config.Config) fiber.Handler {
 		}
 		c.Set("Content-Type", "application/json")
 		return c.Status(200).Send(data)
+	}
+}
+
+// populateEndpointStatusDescriptions sets the Description of each endpoint.Status from the
+// matching endpoint in the configuration. The description is configuration metadata rather
+// than monitoring data, so it is not persisted by the storage layer; populating it here makes
+// it available to the front end regardless of the storage backend in use.
+func populateEndpointStatusDescriptions(cfg *config.Config, endpointStatuses []*endpoint.Status) {
+	if cfg == nil || len(cfg.Endpoints) == 0 {
+		return
+	}
+	descriptionsByKey := make(map[string]string, len(cfg.Endpoints))
+	for _, ep := range cfg.Endpoints {
+		if len(ep.Description) > 0 {
+			descriptionsByKey[ep.Key()] = ep.Description
+		}
+	}
+	for _, endpointStatus := range endpointStatuses {
+		if description, exists := descriptionsByKey[endpointStatus.Key]; exists {
+			endpointStatus.Description = description
+		}
 	}
 }
 
@@ -104,6 +126,7 @@ func EndpointStatus(cfg *config.Config) fiber.Handler {
 			logr.Errorf("[api.EndpointStatus] Endpoint with key=%s not found", key)
 			return c.Status(404).SendString("not found")
 		}
+		populateEndpointStatusDescriptions(cfg, []*endpoint.Status{endpointStatus})
 		output, err := json.Marshal(endpointStatus)
 		if err != nil {
 			logr.Errorf("[api.EndpointStatus] Unable to marshal object to JSON: %s", err.Error())

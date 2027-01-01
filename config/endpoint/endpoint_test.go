@@ -19,6 +19,7 @@ import (
 	"github.com/TwiN/gatus/v5/config/gontext"
 	"github.com/TwiN/gatus/v5/config/maintenance"
 	"github.com/TwiN/gatus/v5/test"
+	"gopkg.in/yaml.v3"
 )
 
 // isIgnorableNetworkTestError returns whether the given error message looks like a transient
@@ -1832,5 +1833,24 @@ func TestEndpoint_HideUIFeatures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEndpoint_DescriptionFromYAML(t *testing.T) {
+	endpoint := &Endpoint{}
+	err := yaml.Unmarshal([]byte("name: test\nurl: https://example.org\ndescription: \"Inbound checks reach this service from outside.\"\nconditions:\n  - \"[STATUS] == 200\"\n"), endpoint)
+	if err != nil {
+		t.Fatal("expected no error, got", err)
+	}
+	if endpoint.Description != "Inbound checks reach this service from outside." {
+		t.Errorf("expected description to be 'Inbound checks reach this service from outside.', got '%s'", endpoint.Description)
+	}
+	endpointWithoutDescription := &Endpoint{}
+	err = yaml.Unmarshal([]byte("name: test\nurl: https://example.org\nconditions:\n  - \"[STATUS] == 200\"\n"), endpointWithoutDescription)
+	if err != nil {
+		t.Fatal("expected no error, got", err)
+	}
+	if len(endpointWithoutDescription.Description) != 0 {
+		t.Errorf("expected description to be empty, got '%s'", endpointWithoutDescription.Description)
 	}
 }
