@@ -150,8 +150,9 @@ type Endpoint struct {
 	// MinimumReminderInterval, even if a reminder was sent moments before shutdown.
 	// For a process that has been up for weeks that gap is effectively unbounded.
 	// Persisting this timestamp (or a dedicated lastReminderAt) would be more
-	// accurate but requires a storage-format change; the in-memory seed is the
-	// approximation used here (#1854).
+	// accurate on cold start but requires a storage-format change; the in-memory
+	// seed is the approximation used there (#1854). Config hot reload preserves
+	// the running value when alert definitions are unchanged.
 	LastReminderSent time.Time `yaml:"-"`
 
 	///////////////////////

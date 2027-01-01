@@ -59,7 +59,8 @@ type ExternalEndpoint struct {
 	// initializeStorage seeds it to time.Now() when a triggered alert is restored,
 	// so the first reminder after a restart is delayed by the full
 	// MinimumReminderInterval rather than firing immediately (#1854). See
-	// Endpoint.LastReminderSent for the persistence tradeoff.
+	// Endpoint.LastReminderSent for the persistence tradeoff and hot-reload
+	// preservation when alert definitions are unchanged.
 	LastReminderSent time.Time `yaml:"-"`
 }
 
