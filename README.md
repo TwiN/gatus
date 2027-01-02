@@ -72,6 +72,7 @@ Have any feedback or questions? [Create a discussion](https://github.com/TwiN/ga
     - [Configuring Ilert alerts](#configuring-ilert-alerts)
     - [Configuring Incident.io alerts](#configuring-incidentio-alerts)
     - [Configuring Line alerts](#configuring-line-alerts)
+    - [Configuring MailKite alerts](#configuring-mailkite-alerts)
     - [Configuring Matrix alerts](#configuring-matrix-alerts)
     - [Configuring Mattermost alerts](#configuring-mattermost-alerts)
     - [Configuring Messagebird alerts](#configuring-messagebird-alerts)
@@ -866,6 +867,7 @@ endpoints:
 | `alerting.ilert`           | Configuration for alerts of type `ilert`. <br />See [Configuring ilert alerts](#configuring-ilert-alerts).                              | `{}`    |
 | `alerting.incident-io`     | Configuration for alerts of type `incident-io`. <br />See [Configuring Incident.io alerts](#configuring-incidentio-alerts).             | `{}`    |
 | `alerting.line`            | Configuration for alerts of type `line`. <br />See [Configuring Line alerts](#configuring-line-alerts).                                 | `{}`    |
+| `alerting.mailkite`        | Configuration for alerts of type `mailkite`. <br />See [Configuring MailKite alerts](#configuring-mailkite-alerts).                     | `{}`    |
 | `alerting.matrix`          | Configuration for alerts of type `matrix`. <br />See [Configuring Matrix alerts](#configuring-matrix-alerts).                           | `{}`    |
 | `alerting.mattermost`      | Configuration for alerts of type `mattermost`. <br />See [Configuring Mattermost alerts](#configuring-mattermost-alerts).               | `{}`    |
 | `alerting.messagebird`     | Configuration for alerts of type `messagebird`. <br />See [Configuring Messagebird alerts](#configuring-messagebird-alerts).            | `{}`    |
@@ -1653,6 +1655,44 @@ endpoints:
     alerts:
       - type: line
         send-on-resolved: true
+```
+
+
+#### Configuring MailKite alerts
+| Parameter                              | Description                                                                                         | Default       |
+|:---------------------------------------|:----------------------------------------------------------------------------------------------------|:--------------|
+| `alerting.mailkite`                    | Configuration for alerts of type `mailkite`                                                         | `{}`          |
+| `alerting.mailkite.api-key`            | MailKite API key                                                                                    | Required `""` |
+| `alerting.mailkite.from`               | Email address to send from (e.g. `alerts@example.com` or `Gatus <alerts@example.com>`)              | Required `""` |
+| `alerting.mailkite.to`                 | Email address(es) to send alerts to (comma-separated for multiple recipients)                       | Required `""` |
+| `alerting.mailkite.client`             | Client configuration. <br />See [Client configuration](#client-configuration).                      | `{}`          |
+| `alerting.mailkite.default-alert`      | Default alert configuration. <br />See [Setting a default alert](#setting-a-default-alert)          | N/A           |
+| `alerting.mailkite.overrides`          | List of overrides that may be prioritized over the default configuration                            | `[]`          |
+| `alerting.mailkite.overrides[].group`  | Endpoint group for which the configuration will be overridden by this configuration                 | `""`          |
+| `alerting.mailkite.overrides[].*`      | See `alerting.mailkite.*` parameters                                                                | `{}`          |
+
+```yaml
+alerting:
+  mailkite:
+    api-key: "mk_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+    from: "Gatus <alerts@example.com>"
+    to: "admin@example.com,ops@example.com"
+    # You can also add group-specific to keys, which will
+    # override the to key above for the specified groups
+    overrides:
+      - group: "core"
+        to: "core-team@example.com"
+
+endpoints:
+  - name: website
+    url: "https://twin.sh/health"
+    interval: 5m
+    conditions:
+      - "[STATUS] == 200"
+    alerts:
+      - type: mailkite
+        send-on-resolved: true
+        description: "healthcheck failed"
 ```
 
 
