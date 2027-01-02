@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"time"
 
 	"github.com/TwiN/gatus/v5/alerting/alert"
 	"github.com/TwiN/gatus/v5/client"
@@ -17,6 +19,20 @@ import (
 var (
 	ErrWebhookURLNotSet       = errors.New("webhook-url not set")
 	ErrDuplicateGroupOverride = errors.New("duplicate group override")
+)
+
+const (
+	// maxRetriesOnRateLimit is the number of times a request is retried when Google Chat answers with HTTP 429
+	maxRetriesOnRateLimit = 3
+)
+
+var (
+	// rateLimitBackoff is the delay before the first retry; it doubles on every subsequent retry
+	rateLimitBackoff = time.Second
+
+	// maxRateLimitDelay is the longest delay allowed between two attempts, including when the delay comes from
+	// the Retry-After header
+	maxRateLimitDelay = 10 * time.Second
 )
 
 type Config struct {
@@ -77,22 +93,61 @@ func (provider *AlertProvider) Send(ep *endpoint.Endpoint, alert *alert.Alert, r
 	if err != nil {
 		return err
 	}
-	buffer := bytes.NewBuffer(provider.buildRequestBody(ep, alert, result, resolved))
-	request, err := http.NewRequest(http.MethodPost, cfg.WebhookURL, buffer)
+	body := provider.buildRequestBody(ep, alert, result, resolved)
+	httpClient := client.GetHTTPClient(cfg.ClientConfig)
+	backoff := rateLimitBackoff
+	for attempt := 0; ; attempt++ {
+		retryAfter, err := send(httpClient, cfg.WebhookURL, body)
+		if err == nil || !errors.Is(err, errRateLimited) || attempt >= maxRetriesOnRateLimit {
+			return err
+		}
+		// Google Chat rate limits incoming webhooks per space, so alerts sent in quick succession (e.g. when
+		// many endpoints go down at once) would be lost if they weren't retried.
+		delay := backoff
+		if retryAfter > 0 {
+			delay = retryAfter
+		}
+		time.Sleep(min(delay, maxRateLimitDelay))
+		backoff *= 2
+	}
+}
+
+var errRateLimited = errors.New("rate limited")
+
+// send makes a single call to the webhook.
+// If the call is rate limited, the returned error wraps errRateLimited and the returned duration is the delay
+// requested by the Retry-After header, or 0 if there is none.
+func send(httpClient *http.Client, webhookURL string, body []byte) (time.Duration, error) {
+	request, err := http.NewRequest(http.MethodPost, webhookURL, bytes.NewBuffer(body))
 	if err != nil {
-		return err
+		return 0, err
 	}
 	request.Header.Set("Content-Type", "application/json")
-	response, err := client.GetHTTPClient(cfg.ClientConfig).Do(request)
+	response, err := httpClient.Do(request)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer response.Body.Close()
 	if response.StatusCode > 399 {
-		body, _ := io.ReadAll(response.Body)
-		return fmt.Errorf("call to provider alert returned status code %d: %s", response.StatusCode, string(body))
+		responseBody, _ := io.ReadAll(response.Body)
+		err = fmt.Errorf("call to provider alert returned status code %d: %s", response.StatusCode, string(responseBody))
+		if response.StatusCode == http.StatusTooManyRequests {
+			return parseRetryAfter(response.Header.Get("Retry-After")), fmt.Errorf("%w: %w", errRateLimited, err)
+		}
+		return 0, err
 	}
-	return err
+	return 0, nil
+}
+
+// parseRetryAfter parses the value of a Retry-After header, which is either a number of seconds or an HTTP date
+func parseRetryAfter(value string) time.Duration {
+	if seconds, err := strconv.Atoi(value); err == nil {
+		return max(time.Duration(seconds)*time.Second, 0)
+	}
+	if date, err := http.ParseTime(value); err == nil {
+		return max(time.Until(date), 0)
+	}
+	return 0
 }
 
 type Body struct {
