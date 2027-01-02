@@ -50,6 +50,7 @@ const (
 	TypeICMP     Type = "ICMP"
 	TypeSTARTTLS Type = "STARTTLS"
 	TypeTLS      Type = "TLS"
+	TypeDTLS     Type = "DTLS"
 	TypeHTTP     Type = "HTTP"
 	TypeGRPC     Type = "GRPC"
 	TypeWS       Type = "WEBSOCKET"
@@ -181,6 +182,8 @@ func (e *Endpoint) Type() Type {
 		return TypeSTARTTLS
 	case strings.HasPrefix(e.URL, "tls://"):
 		return TypeTLS
+	case strings.HasPrefix(e.URL, "dtls://"):
+		return TypeDTLS
 	case strings.HasPrefix(e.URL, "http://") || strings.HasPrefix(e.URL, "https://"):
 		return TypeHTTP
 	case strings.HasPrefix(e.URL, "grpc://") || strings.HasPrefix(e.URL, "grpcs://"):
@@ -463,9 +466,11 @@ func (e *Endpoint) call(result *Result) {
 			return
 		}
 		result.Duration = time.Since(startTime)
-	} else if endpointType == TypeSTARTTLS || endpointType == TypeTLS {
+	} else if endpointType == TypeSTARTTLS || endpointType == TypeTLS || endpointType == TypeDTLS {
 		if endpointType == TypeSTARTTLS {
 			result.Connected, certificate, err = client.CanPerformStartTLS(strings.TrimPrefix(e.URL, "starttls://"), e.ClientConfig)
+		} else if endpointType == TypeDTLS {
+			result.Connected, result.Body, certificate, err = client.CanPerformDTLS(strings.TrimPrefix(e.URL, "dtls://"), e.getParsedBody(), e.ClientConfig)
 		} else {
 			result.Connected, result.Body, certificate, err = client.CanPerformTLS(strings.TrimPrefix(e.URL, "tls://"), e.getParsedBody(), e.ClientConfig)
 		}

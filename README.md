@@ -3419,6 +3419,26 @@ Placeholder `[STATUS]` as well as the fields `endpoints[].headers`,
 `endpoints[].method` and `endpoints[].graphql` are not supported for TLS endpoints.
 
 
+### Monitoring an endpoint using DTLS
+Monitoring endpoints using DTLS (TLS over UDP) can help detect connectivity issues and certificate expiration:
+```yaml
+endpoints:
+  - name: dtls-example
+    url: "dtls://example.com:4444"
+    interval: 30m
+    client:
+      timeout: 5s
+    conditions:
+      - "[CONNECTED] == true"
+      - "[CERTIFICATE_EXPIRATION] > 48h"
+```
+
+If `endpoints[].body` is set then it is sent and the first 1024 bytes of the response will be in `[BODY]`.
+
+Placeholder `[STATUS]` as well as the fields `endpoints[].headers`,
+`endpoints[].method` and `endpoints[].graphql` are not supported for DTLS endpoints.
+
+
 ### Monitoring domain expiration
 You can monitor the expiration of a domain with all endpoint types except for DNS by using the `[DOMAIN_EXPIRATION]`
 placeholder:

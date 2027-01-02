@@ -25,6 +25,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/ishidawataru/sctp"
 	"github.com/miekg/dns"
+	"github.com/pion/dtls/v3"
 	ping "github.com/prometheus-community/pro-bing"
 	"github.com/registrobr/rdap"
 	"github.com/registrobr/rdap/protocol"
@@ -304,6 +305,68 @@ func CanPerformTLS(address string, body string, config *Config) (connected bool,
 		response = buf[:n]
 	}
 	return
+}
+
+// CanPerformDTLS checks whether a connection can be established to an address using the DTLS protocol.
+func CanPerformDTLS(address string, body string, config *Config) (connected bool, response []byte, certificate *x509.Certificate, err error) {
+	const (
+		MaximumMessageSize = 1024 // in bytes
+	)
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return false, nil, nil, err
+	}
+	rAddr, err := net.ResolveUDPAddr("udp", address)
+	if err != nil {
+		return false, nil, nil, err
+	}
+	// net.ListenUDP is required rather than net.DialUDP because pion/dtls uses PacketConn.WriteTo.
+	pConn, err := net.ListenUDP("udp", nil)
+	if err != nil {
+		return false, nil, nil, err
+	}
+	connection, err := dtls.ClientWithOptions(
+		pConn,
+		rAddr,
+		dtls.WithServerName(host),
+		dtls.WithInsecureSkipVerify(config.Insecure),
+	)
+	if err != nil {
+		_ = pConn.Close()
+		return false, nil, nil, err
+	}
+	defer connection.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), config.Timeout)
+	defer cancel()
+	if err = connection.HandshakeContext(ctx); err != nil {
+		return false, nil, nil, err
+	}
+
+	state, ok := connection.ConnectionState()
+	if !ok || len(state.PeerCertificates) == 0 {
+		return false, nil, nil, errors.New("no peer certificate received from DTLS server")
+	}
+	certificate, err = x509.ParseCertificate(state.PeerCertificates[0])
+	if err != nil {
+		return false, nil, nil, err
+	}
+	connected = true
+	if body != "" {
+		body = parseLocalAddressPlaceholder(body, connection.LocalAddr())
+		_ = connection.SetDeadline(time.Now().Add(config.Timeout))
+		if _, err = connection.Write([]byte(body)); err != nil {
+			return connected, nil, certificate, err
+		}
+		buf := make([]byte, MaximumMessageSize)
+		var n int
+		n, err = connection.Read(buf)
+		if err != nil {
+			return connected, nil, certificate, err
+		}
+		response = buf[:n]
+	}
+	return connected, response, certificate, nil
 }
 
 // CanCreateSSHConnection checks whether a connection can be established and a command can be executed to an address

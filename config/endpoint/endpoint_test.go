@@ -410,6 +410,12 @@ func TestEndpoint_Type(t *testing.T) {
 		},
 		{
 			args: args{
+				URL: "dtls://example.com:4444",
+			},
+			want: TypeDTLS,
+		},
+		{
+			args: args{
 				URL: "https://twin.sh/health",
 			},
 			want: TypeHTTP,
