@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -1832,5 +1833,45 @@ func TestEndpoint_HideUIFeatures(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestEndpoint_ContextPlaceholderURL(t *testing.T) {
+	t.Parallel()
+	for rawURL, wantErr := range map[string]bool{
+		"[CONTEXT].scheme://[CONTEXT].host:[CONTEXT].port/health": false,
+		"invalid://[CONTEXT].host":                                true,
+		"example.org/[CONTEXT].path":                              true,
+		"https://[CONTEXT].host:notaport":                         true,
+	} {
+		if err := (&Endpoint{Name: "ep", URL: rawURL, Conditions: []Condition{"[STATUS] == 200"}}).ValidateAndSetDefaultsForSuite(); (err != nil) != wantErr {
+			t.Errorf("url=%q: err=%v, wantErr=%v", rawURL, err, wantErr)
+		}
+	}
+	ep := &Endpoint{Name: "ep", URL: "[CONTEXT].clientUrl", Conditions: []Condition{"[STATUS] == 200"}}
+	if err, suiteErr := ep.ValidateAndSetDefaults(), ep.ValidateAndSetDefaultsForSuite(); err != ErrUnknownEndpointType || suiteErr != nil {
+		t.Fatalf("standalone=%v (want %v), suite=%v (want nil)", err, ErrUnknownEndpointType, suiteErr)
+	}
+	if res := ep.EvaluateHealthWithContext(gontext.New(map[string]interface{}{"clientUrl": "no-scheme"})); res.Success || len(res.Errors) != 1 || res.Errors[0] != ErrUnknownEndpointType.Error() {
+		t.Errorf("got success=%v errors=%v, want ErrUnknownEndpointType", res.Success, res.Errors)
+	}
+}
+
+func TestEndpoint_CloseContextPlaceholderURL(t *testing.T) {
+	client.InjectHTTPClient(nil)
+	addrs := make(chan string, 2)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { addrs <- r.RemoteAddr }))
+	defer srv.Close()
+	ep := &Endpoint{Name: "ep", URL: "[CONTEXT].clientUrl", Conditions: []Condition{"[STATUS] == 200"}}
+	if err := ep.ValidateAndSetDefaultsForSuite(); err != nil {
+		t.Fatal(err)
+	}
+	defer ep.Close()
+	ctx := gontext.New(map[string]interface{}{"clientUrl": srv.URL})
+	ep.EvaluateHealthWithContext(ctx)
+	ep.Close()
+	ep.EvaluateHealthWithContext(ctx)
+	if len(addrs) != 2 || <-addrs == <-addrs {
+		t.Errorf("expected Close() to drop idle connection before second request")
 	}
 }

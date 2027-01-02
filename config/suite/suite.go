@@ -89,7 +89,7 @@ func (s *Suite) ValidateAndSetDefaults() error {
 		// Suite endpoints inherit the group from the suite
 		ep.Group = s.Group
 		// Validate each endpoint
-		if err := ep.ValidateAndSetDefaults(); err != nil {
+		if err := ep.ValidateAndSetDefaultsForSuite(); err != nil {
 			return fmt.Errorf("invalid endpoint '%s': %w", ep.Name, err)
 		}
 	}

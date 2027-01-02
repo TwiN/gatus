@@ -77,6 +77,34 @@ func TestSuite_ValidateAndSetDefaults(t *testing.T) {
 			},
 			wantErr: true,
 		},
+		{
+			name: "suite-with-context-placeholder-in-host",
+			suite: &Suite{
+				Name: "matrix",
+				Endpoints: []*endpoint.Endpoint{
+					{
+						Name:       "Server Connectivity",
+						URL:        "https://[CONTEXT].serverUrl",
+						Conditions: []endpoint.Condition{"[STATUS] == 200"},
+					},
+				},
+			},
+			wantErr: false,
+		},
+		{
+			name: "suite-with-context-placeholder-as-url",
+			suite: &Suite{
+				Name: "matrix",
+				Endpoints: []*endpoint.Endpoint{
+					{
+						Name:       "Client Connectivity",
+						URL:        "[CONTEXT].clientUrl",
+						Conditions: []endpoint.Condition{"[STATUS] == 200"},
+					},
+				},
+			},
+			wantErr: false,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
