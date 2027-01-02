@@ -196,6 +196,16 @@ func (e *Endpoint) Type() Type {
 
 // ValidateAndSetDefaults validates the endpoint's configuration and sets the default value of args that have one
 func (e *Endpoint) ValidateAndSetDefaults() error {
+	return e.validateAndSetDefaults(false)
+}
+
+// ValidateAndSetDefaultsForSuite validates a suite endpoint's configuration and sets defaults,
+// allowing [CONTEXT] placeholders in the URL that will be resolved at runtime.
+func (e *Endpoint) ValidateAndSetDefaultsForSuite() error {
+	return e.validateAndSetDefaults(true)
+}
+
+func (e *Endpoint) validateAndSetDefaults(allowContextPlaceholders bool) error {
 	if err := validateEndpointNameGroupAndAlerts(e.Name, e.Group, e.Alerts); err != nil {
 		return err
 	}
@@ -256,15 +266,38 @@ func (e *Endpoint) ValidateAndSetDefaults() error {
 	if e.SSHConfig != nil {
 		return e.SSHConfig.Validate()
 	}
-	if e.Type() == TypeUNKNOWN {
+	urlToValidate := e.URL
+	if allowContextPlaceholders && contextPlaceholderRegex.MatchString(e.URL) {
+		if e.Type() == TypeUNKNOWN && !hasLeadingContextPlaceholder(e.URL) {
+			return ErrUnknownEndpointType
+		}
+		urlToValidate = sanitizeURLWithContextPlaceholders(e.URL)
+	} else if e.Type() == TypeUNKNOWN {
 		return ErrUnknownEndpointType
 	}
 	// Make sure that the request can be created
-	_, err := http.NewRequest(e.Method, e.URL, bytes.NewBuffer([]byte(e.getParsedBody())))
+	_, err := http.NewRequest(e.Method, urlToValidate, bytes.NewBuffer([]byte(e.getParsedBody())))
 	if err != nil {
 		return err
 	}
 	return nil
+}
+
+func hasLeadingContextPlaceholder(rawURL string) bool {
+	loc := contextPlaceholderRegex.FindStringIndex(rawURL)
+	return loc != nil && loc[0] == 0
+}
+
+func sanitizeURLWithContextPlaceholders(rawURL string) string {
+	sanitized := rawURL
+	if loc := contextPlaceholderRegex.FindStringIndex(sanitized); loc != nil && loc[0] == 0 {
+		if strings.HasPrefix(sanitized[loc[1]:], "://") {
+			sanitized = "http" + sanitized[loc[1]:]
+		} else {
+			sanitized = "http://placeholder" + sanitized[loc[1]:]
+		}
+	}
+	return contextPlaceholderRegex.ReplaceAllString(sanitized, "1")
 }
 
 // DisplayName returns an identifier made up of the Name and, if not empty, the Group.
@@ -284,7 +317,7 @@ func (e *Endpoint) Key() string {
 // on configuration reload.
 // More context on https://github.com/TwiN/gatus/issues/536
 func (e *Endpoint) Close() {
-	if e.Type() == TypeHTTP {
+	if e.Type() == TypeHTTP || (e.Type() == TypeUNKNOWN && hasLeadingContextPlaceholder(e.URL)) {
 		client.GetHTTPClient(e.ClientConfig).CloseIdleConnections()
 	}
 }
@@ -452,8 +485,18 @@ func (e *Endpoint) call(result *Result) {
 	var err error
 	var certificate *x509.Certificate
 	endpointType := e.Type()
+	if endpointType == TypeUNKNOWN {
+		result.AddError(ErrUnknownEndpointType.Error())
+		result.Success = false
+		return
+	}
 	if endpointType == TypeHTTP {
 		request = e.buildHTTPRequest()
+		if request == nil {
+			result.AddError("failed to create HTTP request")
+			result.Success = false
+			return
+		}
 	}
 	startTime := time.Now()
 	if endpointType == TypeDNS {
@@ -577,7 +620,10 @@ func (e *Endpoint) buildHTTPRequest() *http.Request {
 	} else {
 		bodyBuffer = bytes.NewBuffer([]byte(e.getParsedBody()))
 	}
-	request, _ := http.NewRequest(e.Method, e.URL, bodyBuffer)
+	request, err := http.NewRequest(e.Method, e.URL, bodyBuffer)
+	if err != nil {
+		return nil
+	}
 	for k, v := range e.Headers {
 		request.Header.Set(k, v)
 		if strings.EqualFold(k, HostHeader) {
