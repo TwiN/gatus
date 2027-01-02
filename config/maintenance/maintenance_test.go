@@ -380,3 +380,41 @@ func inTimezone(passedTime time.Time, timezone string, t *testing.T) time.Time {
 	}
 	return passedTime.In(timezoneLocation)
 }
+
+func TestConfig_IsUnderMaintenanceOnClockChangeDay(t *testing.T) {
+	scenarios := []struct {
+		name     string
+		now      string
+		timezone string
+		expected bool
+	}{
+		{name: "ordinary-day", now: "2027-03-07 23:30", timezone: "America/New_York", expected: true},
+		{name: "spring-forward-day", now: "2027-03-14 23:30", timezone: "America/New_York", expected: true},
+		{name: "after-spring-forward-window", now: "2027-03-15 00:30", timezone: "America/New_York", expected: false},
+		{name: "fall-back-day-before-window", now: "2027-11-07 22:30", timezone: "America/New_York", expected: false},
+		{name: "fall-back-day", now: "2027-11-07 23:30", timezone: "America/New_York", expected: true},
+		{name: "spring-forward-europe", now: "2027-03-28 23:30", timezone: "Europe/Amsterdam", expected: true},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				location, err := time.LoadLocation(scenario.timezone)
+				if err != nil {
+					t.Fatal(err)
+				}
+				at, err := time.ParseInLocation("2006-01-02 15:04", scenario.now, location)
+				if err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(time.Until(at))
+				cfg := Config{Start: "23:00", Duration: time.Hour, Timezone: scenario.timezone}
+				if err := cfg.ValidateAndSetDefaults(); err != nil {
+					t.Fatal(err)
+				}
+				if got := cfg.IsUnderMaintenance(); got != scenario.expected {
+					t.Errorf("expected IsUnderMaintenance()=%v at %s %s, got %v", scenario.expected, scenario.now, scenario.timezone, got)
+				}
+			})
+		})
+	}
+}
