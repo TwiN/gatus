@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -295,6 +296,9 @@ func parseAndValidateConfigBytes(yamlBytes []byte) (config *Config, err error) {
 	if err = yaml.Unmarshal(yamlBytes, &config); err != nil {
 		return
 	}
+	for _, warning := range findUnknownConfigFields(yamlBytes) {
+		logr.Warnf("[config.parseAndValidateConfigBytes] Unknown configuration field ignored: %s", warning)
+	}
 	// Check if the configuration file at least has endpoints configured
 	if config == nil || (len(config.Endpoints) == 0 && len(config.Suites) == 0) {
 		err = ErrNoEndpointOrSuiteInConfig
@@ -347,6 +351,71 @@ func parseAndValidateConfigBytes(yamlBytes []byte) (config *Config, err error) {
 		config.UI.MaximumNumberOfResults = config.Storage.MaximumNumberOfResults
 	}
 	return
+}
+
+const (
+	unknownFieldMarker   = ": field "
+	notFoundInTypeMarker = " not found in type "
+)
+
+// findUnknownConfigFields re-decodes yamlBytes with KnownFields enabled and returns
+// non-fatal warnings for unrecognized fields so misplaced keys (e.g., provider options
+// placed directly under alerts) are surfaced without breaking existing configs.
+// Top-level keys whose value defines a YAML anchor are skipped to avoid false positives
+// on reusable anchor definitions such as `default-endpoint: &defaults`.
+func findUnknownConfigFields(yamlBytes []byte) []string {
+	var strictCfg Config
+	decoder := yaml.NewDecoder(bytes.NewReader(yamlBytes))
+	decoder.KnownFields(true)
+	err := decoder.Decode(&strictCfg)
+	var typeErr *yaml.TypeError
+	if !errors.As(err, &typeErr) {
+		return nil
+	}
+	var anchoredKeys map[string]bool
+	anchoredLoaded := false
+	var warnings []string
+	for _, msg := range typeErr.Errors {
+		if !strings.Contains(msg, notFoundInTypeMarker) {
+			continue
+		}
+		if strings.HasSuffix(msg, notFoundInTypeMarker+"config.Config") {
+			if !anchoredLoaded {
+				anchoredKeys = topLevelAnchoredKeys(yamlBytes)
+				anchoredLoaded = true
+			}
+			if idx := strings.Index(msg, unknownFieldMarker); idx != -1 {
+				rest := msg[idx+len(unknownFieldMarker):]
+				if end := strings.Index(rest, notFoundInTypeMarker); end != -1 && anchoredKeys[rest[:end]] {
+					continue
+				}
+			}
+		}
+		warnings = append(warnings, msg)
+	}
+	return warnings
+}
+
+func topLevelAnchoredKeys(yamlBytes []byte) map[string]bool {
+	var doc yaml.Node
+	if err := yaml.Unmarshal(yamlBytes, &doc); err != nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
+	}
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	var keys map[string]bool
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		keyNode, valNode := root.Content[i], root.Content[i+1]
+		if keyNode.Kind == yaml.ScalarNode && valNode.Anchor != "" {
+			if keys == nil {
+				keys = make(map[string]bool)
+			}
+			keys[keyNode.Value] = true
+		}
+	}
+	return keys
 }
 
 func ValidateConnectivityConfig(config *Config) error {
