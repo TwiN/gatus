@@ -56,6 +56,9 @@ const (
 	// TypeLine is the Type for the line alerting provider
 	TypeLine Type = "line"
 
+	// TypeMailKite is the Type for the mailkite alerting provider
+	TypeMailKite Type = "mailkite"
+
 	// TypeMatrix is the Type for the matrix alerting provider
 	TypeMatrix Type = "matrix"
 
