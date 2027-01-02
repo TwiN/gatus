@@ -1,11 +1,13 @@
 package config
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -61,6 +63,7 @@ import (
 	"github.com/TwiN/gatus/v5/config/tunneling/sshtunnel"
 	"github.com/TwiN/gatus/v5/config/web"
 	"github.com/TwiN/gatus/v5/storage"
+	"github.com/TwiN/logr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -2846,6 +2849,77 @@ func TestResolveTunnelForClientConfig(t *testing.T) {
 			}
 			if err != nil {
 				t.Errorf("resolveTunnelForClientConfig() unexpected error = %v", err)
+			}
+		})
+	}
+}
+
+func TestParseAndValidateConfigBytes_UnknownFields(t *testing.T) {
+	scenarios := []struct {
+		name             string
+		yaml             string
+		expectedWarnings []string
+		wantNoWarnings   bool
+		wantGroup        string
+	}{
+		{
+			name: "misplaced-slack-fields-under-alert",
+			yaml: "alerting:\n  slack:\n    title: default\n    webhook-url: https://hooks.slack.com/services/default\nendpoints:\n  - name: rack1\n    url: https://example.com\n    conditions: ['[STATUS] == 200']\n    alerts:\n      - type: slack\n        title: rack1\n        webhook-url: https://hooks.slack.com/services/r1\n",
+			expectedWarnings: []string{
+				"field title not found in type alert.Alert",
+				"field webhook-url not found in type alert.Alert",
+			},
+		},
+		{
+			name:           "valid-provider-override-no-warning",
+			yaml:           "alerting:\n  slack:\n    title: default\n    webhook-url: https://hooks.slack.com/services/default\nendpoints:\n  - name: rack1\n    url: https://example.com\n    conditions: ['[STATUS] == 200']\n    alerts:\n      - type: slack\n        provider-override:\n          title: rack1\n          webhook-url: https://hooks.slack.com/services/r1\n",
+			wantNoWarnings: true,
+		},
+		{
+			name:             "top-level-unknown-field-warns",
+			yaml:             "metrcs: true\nendpoints:\n  - name: website\n    url: https://example.com\n    conditions: ['[STATUS] == 200']\n",
+			expectedWarnings: []string{"field metrcs not found in type config.Config"},
+		},
+		{
+			name:           "top-level-yaml-anchor-no-warning",
+			yaml:           "default-endpoint: &defaults\n  group: core\n  interval: 5m\n  conditions: ['[STATUS] == 200']\nendpoints:\n  - name: anchor-example-1\n    <<: *defaults\n    url: https://example.org\n",
+			wantNoWarnings: true,
+			wantGroup:      "core",
+		},
+		{
+			name:             "endpoint-unknown-field-warns",
+			yaml:             "endpoints:\n  - name: website\n    url: https://example.com\n    intervl: 1m\n    conditions: ['[STATUS] == 200']\n",
+			expectedWarnings: []string{"field intervl not found in type endpoint.Endpoint"},
+		},
+		{
+			name:             "anchored-unknown-field-in-alert-still-warns",
+			yaml:             "alerting:\n  slack:\n    webhook-url: https://hooks.slack.com/services/default\nendpoints:\n  - name: website\n    url: https://example.com\n    conditions: ['[STATUS] == 200']\n    alerts:\n      - type: slack\n        webhook-url: &hook https://hooks.slack.com/services/r1\n",
+			expectedWarnings: []string{"field webhook-url not found in type alert.Alert"},
+		},
+	}
+	for _, scenario := range scenarios {
+		t.Run(scenario.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			logr.SetOutput(&buf)
+			defer logr.SetOutput(os.Stdout)
+			cfg, err := parseAndValidateConfigBytes([]byte(scenario.yaml))
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if scenario.wantGroup != "" && cfg.Endpoints[0].Group != scenario.wantGroup {
+				t.Errorf("expected group %q, got %q", scenario.wantGroup, cfg.Endpoints[0].Group)
+			}
+			logs := buf.String()
+			if scenario.wantNoWarnings {
+				if strings.Contains(logs, "Unknown configuration field ignored") {
+					t.Errorf("expected no unknown-field warnings, got logs:\n%s", logs)
+				}
+				return
+			}
+			for _, expected := range scenario.expectedWarnings {
+				if !strings.Contains(logs, expected) {
+					t.Errorf("expected warning containing %q, got logs:\n%s", expected, logs)
+				}
 			}
 		})
 	}
